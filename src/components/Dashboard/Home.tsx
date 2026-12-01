@@ -1,68 +1,133 @@
-import React, { useState, useEffect } from 'react';
-import { Users, Calendar as CalendarIcon, DollarSign, TrendingUp, Clock, CheckCircle, ArrowRight, Plus } from 'lucide-react';
-import { querySQL } from '../../db/db';
-import SessionDialog from '../Calendar/SessionDialog';
+import React, { useState, useEffect, useMemo } from 'react';
+import { ArrowRight, Check, X, CircleDollarSign, UserPlus, CalendarPlus, AlertTriangle } from 'lucide-react';
+import { querySQL, execSQL } from '../../db/db';
+import { useHolidays } from '../../hooks/useHolidays';
+import Logo from '../ui/Logo';
+import Avatar from '../ui/Avatar';
+import { useToast } from '../ui/Toast';
+import { brl, firstName, greeting, longDate, localDateKey, STATUS_LABEL, statusKey, timeOf, HOLIDAY_LABEL } from '../../utils/format';
+import './home.css';
 
 interface DashboardProps {
-  onNavigate: (tab: string) => void;
+  onNavigate: (tab: string, intent?: string | null) => void;
   onSelectPatient: (id: string) => void;
   onSelectSession: (id: string) => void;
 }
 
-const Dashboard: React.FC<DashboardProps> = (props) => {
-  const { onNavigate, onSelectSession } = props;
-  const [stats, setStats] = useState({
-    activePatients: 0,
-    sessionsToday: 0,
-    pendingPayments: 0,
-    monthlyIncome: 0
-  });
-  const [nextSessions, setNextSessions] = useState<any[]>([]);
-  const [selectedSession, setSelectedSession] = useState<any | null>(null);
+interface OpenItem {
+  kind: 'billing' | 'session';
+  id: string;
+  patient_id: string;
+  patient_name: string;
+  amount: number;
+  date: string;
+}
+
+const api = () => (window as any).electronAPI;
+
+const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onSelectPatient, onSelectSession }) => {
+  const [stats, setStats] = useState({ activePatients: 0, inactivePatients: 0, pendingPayments: 0, monthlyIncome: 0, lastMonthIncome: 0 });
+  const [todaySessions, setTodaySessions] = useState<any[]>([]);
+  const [someActive, setSomeActive] = useState<string[]>([]);
+  const [openItems, setOpenItems] = useState<OpenItem[]>([]);
+  const [upcoming, setUpcoming] = useState<Record<string, number>>({});
+  const [flashId, setFlashId] = useState<string | null>(null);
+  const [now, setNow] = useState(() => new Date());
+  const { toast, showToast } = useToast();
+
+  const year = now.getFullYear();
+  const { holidays } = useHolidays(year);
+  const { holidays: nextYearHolidays } = useHolidays(year + 1);
 
   const fetchData = async () => {
     try {
-      const todayStart = new Date();
-      todayStart.setHours(0, 0, 0, 0);
-      const todayEnd = new Date();
-      todayEnd.setHours(23, 59, 59, 999);
+      const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
+      const todayEnd = new Date(); todayEnd.setHours(23, 59, 59, 999);
+      const y = new Date().getFullYear(), m = new Date().getMonth();
+      const firstDayMonth = new Date(y, m, 1).toISOString();
+      const lastDayMonth = new Date(y, m + 1, 0, 23, 59, 59).toISOString();
+      const firstPrev = new Date(y, m - 1, 1).toISOString();
+      const lastPrev = new Date(y, m, 0, 23, 59, 59).toISOString();
+      const horizon = new Date(); horizon.setDate(horizon.getDate() + 60);
 
-      const pActive: any = await querySQL("SELECT COUNT(*) as count FROM patients WHERE status = 'active' AND deleted_at IS NULL");
-      const sToday: any = await querySQL(
-        "SELECT s.*, p.name as patient_name FROM sessions s JOIN patients p ON s.patient_id = p.id WHERE s.start_time BETWEEN ? AND ? AND s.deleted_at IS NULL AND (s.type IS NULL OR s.type = 'session')",
-        [todayStart.toISOString(), todayEnd.toISOString()]
-      );
-
-      const firstDayMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString();
-      const lastDayMonth = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0, 23, 59, 59).toISOString();
-      
-      // Pendentes: sessões pendentes + cobranças pendentes
-      const sPending: any = await querySQL(
-        "SELECT SUM(payment_value) as total FROM sessions WHERE payment_status = 'pending' AND start_time BETWEEN ? AND ? AND deleted_at IS NULL AND (type IS NULL OR type = 'session') AND status != 'cancelled'",
-        [firstDayMonth, lastDayMonth]
-      );
-      const bPending: any = await querySQL(
-        "SELECT SUM(amount) as total FROM billing_reminders WHERE status = 'pending' AND due_date BETWEEN ? AND ? AND deleted_at IS NULL",
-        [firstDayMonth, lastDayMonth]
-      );
-
-      // Receita: sessões pagas + cobranças pagas
-      const sIncome: any = await querySQL(
-        "SELECT SUM(payment_value) as total FROM sessions WHERE payment_status = 'paid' AND start_time BETWEEN ? AND ? AND deleted_at IS NULL AND (type IS NULL OR type = 'session') AND status != 'cancelled'",
-        [firstDayMonth, lastDayMonth]
-      );
-      const bIncome: any = await querySQL(
-        "SELECT SUM(amount) as total FROM billing_reminders WHERE status = 'paid' AND due_date BETWEEN ? AND ? AND deleted_at IS NULL",
-        [firstDayMonth, lastDayMonth]
-      );
+      const [pActive, pInactive, sToday, sPending, bPending, sIncome, bIncome, sPrev, bPrev, sNext, patientsSample]: any = await Promise.all([
+        querySQL("SELECT COUNT(*) as count FROM patients WHERE status = 'active' AND deleted_at IS NULL"),
+        querySQL("SELECT COUNT(*) as count FROM patients WHERE status != 'active' AND deleted_at IS NULL"),
+        querySQL(
+          "SELECT s.*, p.name as patient_name FROM sessions s JOIN patients p ON s.patient_id = p.id WHERE s.start_time BETWEEN ? AND ? AND s.deleted_at IS NULL AND (s.type IS NULL OR s.type = 'session') ORDER BY s.start_time ASC",
+          [todayStart.toISOString(), todayEnd.toISOString()]
+        ),
+        // Pendentes: sessões pendentes + cobranças pendentes
+        querySQL(
+          "SELECT SUM(payment_value) as total FROM sessions WHERE payment_status = 'pending' AND start_time BETWEEN ? AND ? AND deleted_at IS NULL AND (type IS NULL OR type = 'session') AND status != 'cancelled'",
+          [firstDayMonth, lastDayMonth]
+        ),
+        querySQL(
+          "SELECT SUM(amount) as total FROM billing_reminders WHERE status = 'pending' AND due_date BETWEEN ? AND ? AND deleted_at IS NULL",
+          [firstDayMonth, lastDayMonth]
+        ),
+        // Receita: sessões pagas + cobranças pagas
+        querySQL(
+          "SELECT SUM(payment_value) as total FROM sessions WHERE payment_status = 'paid' AND start_time BETWEEN ? AND ? AND deleted_at IS NULL AND (type IS NULL OR type = 'session') AND status != 'cancelled'",
+          [firstDayMonth, lastDayMonth]
+        ),
+        querySQL(
+          "SELECT SUM(amount) as total FROM billing_reminders WHERE status = 'paid' AND due_date BETWEEN ? AND ? AND deleted_at IS NULL",
+          [firstDayMonth, lastDayMonth]
+        ),
+        querySQL(
+          "SELECT SUM(payment_value) as total FROM sessions WHERE payment_status = 'paid' AND start_time BETWEEN ? AND ? AND deleted_at IS NULL AND (type IS NULL OR type = 'session') AND status != 'cancelled'",
+          [firstPrev, lastPrev]
+        ),
+        querySQL(
+          "SELECT SUM(amount) as total FROM billing_reminders WHERE status = 'paid' AND due_date BETWEEN ? AND ? AND deleted_at IS NULL",
+          [firstPrev, lastPrev]
+        ),
+        querySQL(
+          "SELECT start_time FROM sessions WHERE start_time BETWEEN ? AND ? AND deleted_at IS NULL AND status = 'scheduled' AND (type IS NULL OR type = 'session')",
+          [todayStart.toISOString(), horizon.toISOString()]
+        ),
+        querySQL("SELECT name FROM patients WHERE status = 'active' AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 5"),
+      ]);
 
       setStats({
-        activePatients: pActive[0]?.count || 0,
-        sessionsToday: sToday.length || 0,
-        pendingPayments: (sPending[0]?.total || 0) + (bPending[0]?.total || 0),
-        monthlyIncome: (sIncome[0]?.total || 0) + (bIncome[0]?.total || 0)
+        activePatients: pActive?.[0]?.count || 0,
+        inactivePatients: pInactive?.[0]?.count || 0,
+        pendingPayments: (sPending?.[0]?.total || 0) + (bPending?.[0]?.total || 0),
+        monthlyIncome: (sIncome?.[0]?.total || 0) + (bIncome?.[0]?.total || 0),
+        lastMonthIncome: (sPrev?.[0]?.total || 0) + (bPrev?.[0]?.total || 0),
       });
-      setNextSessions(sToday || []);
+      setTodaySessions(sToday || []);
+      setSomeActive((patientsSample || []).map((p: any) => p.name));
+
+      const perDay: Record<string, number> = {};
+      (sNext || []).forEach((s: any) => {
+        const k = localDateKey(new Date(s.start_time));
+        perDay[k] = (perDay[k] || 0) + 1;
+      });
+      setUpcoming(perDay);
+
+      // Acertos e sessões em aberto
+      const soon = new Date(); soon.setDate(soon.getDate() + 14);
+      const past = new Date(); past.setDate(past.getDate() - 45);
+      const bills: any = await querySQL(
+        `SELECT b.id, b.patient_id, b.amount, b.due_date, p.name as patient_name FROM billing_reminders b JOIN patients p ON b.patient_id = p.id
+         WHERE b.status = 'pending' AND b.deleted_at IS NULL AND b.due_date <= ? ORDER BY b.due_date ASC LIMIT 4`,
+        [soon.toISOString()]
+      );
+      let sessions: any = [];
+      const pendingSql = `SELECT s.id, s.patient_id, s.payment_value, s.start_time, p.name as patient_name FROM sessions s JOIN patients p ON s.patient_id = p.id
+         WHERE s.payment_status = 'pending' AND s.status IN ('completed', 'missed') AND s.start_time BETWEEN ? AND ?
+         AND s.deleted_at IS NULL AND (s.type IS NULL OR s.type = 'session')`;
+      try {
+        sessions = await querySQL(`${pendingSql} AND (p.billing_cycle IS NULL OR p.billing_cycle != 'monthly') ORDER BY s.start_time DESC LIMIT 4`, [past.toISOString(), new Date().toISOString()]);
+      } catch {
+        sessions = await querySQL(`${pendingSql} ORDER BY s.start_time DESC LIMIT 4`, [past.toISOString(), new Date().toISOString()]);
+      }
+      setOpenItems([
+        ...(bills || []).map((b: any) => ({ kind: 'billing' as const, id: b.id, patient_id: b.patient_id, patient_name: b.patient_name, amount: b.amount || 0, date: b.due_date })),
+        ...(sessions || []).map((s: any) => ({ kind: 'session' as const, id: s.id, patient_id: s.patient_id, patient_name: s.patient_name, amount: s.payment_value || 0, date: s.start_time })),
+      ].slice(0, 5));
     } catch (err) {
       console.error('Error fetching dashboard stats:', err);
     }
@@ -70,172 +135,283 @@ const Dashboard: React.FC<DashboardProps> = (props) => {
 
   useEffect(() => {
     fetchData();
+    const tick = setInterval(() => setNow(new Date()), 60000);
+    let unsub: (() => void) | null = null;
+    if (api()?.onRefreshData) unsub = api().onRefreshData(() => fetchData());
+    return () => { clearInterval(tick); if (unsub) unsub(); };
   }, []);
 
+  const changed = () => window.dispatchEvent(new Event('data-changed'));
+
+  const setSessionStatus = async (session: any, status: string, undoable = true) => {
+    const previous = session.status;
+    try {
+      await execSQL('UPDATE sessions SET status = ? WHERE id = ?', [status, session.id]);
+      await api()?.syncBillingReminders?.({ patientId: session.patient_id });
+      setFlashId(session.id);
+      await fetchData();
+      changed();
+      if (undoable) {
+        const who = firstName(session.patient_name);
+        showToast(status === 'completed' ? `Sessão de ${who} marcada como realizada` : `Falta de ${who} registrada`, {
+          onUndo: () => setSessionStatus({ ...session, status }, previous, false),
+        });
+      }
+    } catch (err) {
+      console.error('Erro ao atualizar sessão:', err);
+      showToast('Não foi possível atualizar a sessão.', { type: 'error' });
+    }
+  };
+
+  const markPaid = async (item: OpenItem) => {
+    try {
+      if (item.kind === 'billing') {
+        if (api()?.markBillingPaid) await api().markBillingPaid({ billingId: item.id, paymentMethod: null, amount: item.amount });
+        else await execSQL("UPDATE billing_reminders SET status = 'paid', paid_at = CURRENT_TIMESTAMP WHERE id = ?", [item.id]);
+      } else {
+        await execSQL("UPDATE sessions SET payment_status = 'paid' WHERE id = ?", [item.id]);
+      }
+      await fetchData();
+      changed();
+      showToast(`${item.kind === 'billing' ? 'Acerto' : 'Sessão'} de ${firstName(item.patient_name)} marcado como pago`, {
+        onUndo: async () => {
+          if (item.kind === 'billing') {
+            if (api()?.revertBilling) await api().revertBilling({ billingId: item.id });
+            else await execSQL("UPDATE billing_reminders SET status = 'pending', paid_at = NULL WHERE id = ?", [item.id]);
+          } else {
+            await execSQL("UPDATE sessions SET payment_status = 'pending' WHERE id = ?", [item.id]);
+          }
+          fetchData();
+          changed();
+        },
+      });
+    } catch (err) {
+      console.error('Erro ao marcar pagamento:', err);
+      showToast('Não foi possível registrar o pagamento.', { type: 'error' });
+    }
+  };
+
+  const sorted = useMemo(() => [...todaySessions].sort((a, b) => a.start_time.localeCompare(b.start_time)), [todaySessions]);
+  const total = sorted.length;
+  const done = sorted.filter(s => statusKey(s.status) !== 'scheduled').length;
+  const left = total - done;
+  const nextSession = sorted.find(s => statusKey(s.status) === 'scheduled' && new Date(s.start_time).getTime() > now.getTime() - 10 * 60000);
+  const nowIndex = sorted.findIndex(s => new Date(s.start_time).getTime() > now.getTime());
+
+  const summary = total === 0
+    ? 'Nenhuma sessão marcada para hoje.'
+    : `Você tem ${total} ${total === 1 ? 'sessão' : 'sessões'} hoje` +
+      (left > 0 ? ` e ${left} ${left === 1 ? 'ainda vem' : 'ainda vêm'} pela frente.` : ', todas já resolvidas.') +
+      (nextSession ? ` A próxima é com ${firstName(nextSession.patient_name)}, às ${timeOf(nextSession.start_time)}.` : '');
+
+  const horizonList = useMemo(() => {
+    const todayKey = localDateKey(now);
+    const limit = new Date(now); limit.setDate(limit.getDate() + 60);
+    const limitKey = localDateKey(limit);
+    return [...holidays, ...nextYearHolidays]
+      .filter(h => h.date >= todayKey && h.date <= limitKey)
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .slice(0, 3);
+  }, [holidays, nextYearHolidays, now]);
+
+  const nowLabel = now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+
+  const renderNow = () => (
+    <div className="tl-now" aria-label={`Agora são ${nowLabel}`}>
+      <span className="tl-now-t">{nowLabel}</span>
+      <span className="tl-now-dot" />
+      <span className="tl-now-line"><span>agora</span></span>
+    </div>
+  );
+
   return (
-    <div style={{ maxWidth: '1200px', margin: '0 auto' }}>
-      <header style={{ marginBottom: '40px' }}>
-        <h1 style={{ fontSize: '28px', fontWeight: 'bold', marginBottom: '8px' }}>Bem-vindo de volta!</h1>
-        <p style={{ color: 'var(--text-secondary)' }}>Aqui está o resumo do seu consultório para o dia de hoje.</p>
+    <div>
+      <header className="ph">
+        <div className="col gap-8">
+          <p className="t-eyebrow rise">{longDate(now)}</p>
+          <h1 className="t-hero rise d1">{greeting(now)}</h1>
+          <p className="t-muted rise d2" style={{ maxWidth: 580, fontSize: 16 }}>{summary}</p>
+        </div>
+        <div className="ph-actions rise d3">
+          <button type="button" className="btn-quiet" onClick={() => onNavigate('calendar', 'new-billing')}>
+            <CircleDollarSign size={18} /> Lembrete de acerto
+          </button>
+          <button type="button" className="btn-ghost" onClick={() => onNavigate('patients', 'new-patient')}>
+            <UserPlus size={18} /> Novo paciente
+          </button>
+          <button type="button" className="btn-primary" onClick={() => onNavigate('calendar', 'new-session')}>
+            <CalendarPlus size={18} /> Agendar sessão
+          </button>
+        </div>
       </header>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '24px', marginBottom: '40px' }}>
-        <div className="card glass" style={{ borderLeft: '4px solid var(--accent-primary)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+      <section className="kpis" style={{ marginBottom: 20 }} aria-label="Resumo">
+        <button type="button" className="card kpi kpi-today lift rise d2" onClick={() => onNavigate('calendar')}>
+          <div className="row between" style={{ width: '100%' }}><p className="t-eyebrow">Hoje</p><ArrowRight size={18} /></div>
+          <div className="row gap-16">
+            <span className="ring">
+              <svg viewBox="0 0 36 36" aria-hidden="true">
+                <circle className="trk" cx="18" cy="18" r="15" />
+                <circle className="prg" cx="18" cy="18" r="15" style={{ strokeDashoffset: (94.25 * (1 - (total ? done / total : 0))).toFixed(1) }} />
+              </svg>
+              <span>{done}/{total}</span>
+            </span>
             <div>
-              <p style={{ color: 'var(--text-secondary)', fontSize: '14px', fontWeight: '600', marginBottom: '8px' }}>PACIENTES ATIVOS</p>
-              <h2 style={{ fontSize: '32px', fontWeight: 'bold' }}>{stats.activePatients}</h2>
-            </div>
-            <div style={{ padding: '12px', backgroundColor: 'rgba(14, 165, 233, 0.1)', borderRadius: '12px', color: 'var(--accent-primary)' }}>
-              <Users size={24} />
+              <p className="t-kpi">{left}</p>
+              <p className="t-sm">{left === 1 ? 'sessão pela frente' : 'sessões pela frente'}</p>
             </div>
           </div>
-        </div>
+          <p className="kpi-foot">
+            {sorted.filter(s => s.status === 'completed').length} realizadas · {sorted.filter(s => s.status === 'missed').length} faltas
+          </p>
+        </button>
 
-        <div className="card glass" style={{ borderLeft: '4px solid var(--warning)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <button type="button" className="card kpi lift rise d3" onClick={() => onNavigate('patients')}>
+          <div className="row between" style={{ width: '100%' }}><p className="t-eyebrow">Pacientes ativos</p><ArrowRight size={18} color="var(--ink-2)" /></div>
+          <p className="t-kpi">{stats.activePatients}</p>
+          <div className="row between kpi-foot" style={{ width: '100%' }}>
+            <div className="avs" aria-hidden="true">{someActive.map(n => <Avatar key={n} name={n} />)}</div>
+            <span>{stats.inactivePatients} {stats.inactivePatients === 1 ? 'inativo' : 'inativos'}</span>
+          </div>
+        </button>
+
+        <button type="button" className="card kpi lift rise d4" onClick={() => onNavigate('reports')}>
+          <div className="row between" style={{ width: '100%' }}><p className="t-eyebrow">A receber · mês</p><span className="coin pending">$</span></div>
+          <p className="t-kpi" key={`p${stats.pendingPayments}`}><span className="pop-in" style={{ display: 'inline-block' }}>{brl(stats.pendingPayments, false)}</span></p>
+          <p className="kpi-foot">
+            {openItems.length ? `${openItems.length} ${openItems.length === 1 ? 'item em aberto' : 'itens em aberto'} para acompanhar` : 'Nada em atraso por aqui'}
+          </p>
+        </button>
+
+        <button type="button" className="card kpi lift rise d5" onClick={() => onNavigate('reports')}>
+          <div className="row between" style={{ width: '100%' }}><p className="t-eyebrow">Recebido · mês</p><span className="coin paid">$</span></div>
+          <p className="t-kpi" style={{ color: 'var(--brand-text)' }} key={`r${stats.monthlyIncome}`}><span className="pop-in" style={{ display: 'inline-block' }}>{brl(stats.monthlyIncome, false)}</span></p>
+          <p className="kpi-foot">Mês passado: {brl(stats.lastMonthIncome, false)}</p>
+        </button>
+      </section>
+
+      <div className="split">
+        <section className="card rise d4" aria-labelledby="hoje-h">
+          <div className="card-h">
             <div>
-              <p style={{ color: 'var(--text-secondary)', fontSize: '14px', fontWeight: '600', marginBottom: '8px' }}>SESSÕES HOJE</p>
-              <h2 style={{ fontSize: '32px', fontWeight: 'bold' }}>{stats.sessionsToday}</h2>
+              <h2 className="t-h2" id="hoje-h">Linha do dia</h2>
+              <p className="t-sm t-muted">Toque no nome para abrir a sessão; marque presença sem sair daqui.</p>
             </div>
-            <div style={{ padding: '12px', backgroundColor: 'rgba(245, 158, 11, 0.1)', borderRadius: '12px', color: 'var(--warning)' }}>
-              <Clock size={24} />
-            </div>
-          </div>
-        </div>
-
-        <div className="card glass" style={{ borderLeft: '4px solid var(--error)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <div>
-              <p style={{ color: 'var(--text-secondary)', fontSize: '14px', fontWeight: '600', marginBottom: '8px' }}>A RECEBER (MÊS)</p>
-              <h2 style={{ fontSize: '32px', fontWeight: 'bold' }}>R$ {stats.pendingPayments.toFixed(2)}</h2>
-            </div>
-            <div style={{ padding: '12px', backgroundColor: 'rgba(239, 68, 68, 0.1)', borderRadius: '12px', color: 'var(--error)' }}>
-              <DollarSign size={24} />
-            </div>
-          </div>
-        </div>
-
-        <div className="card glass" style={{ borderLeft: '4px solid var(--success)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <div>
-              <p style={{ color: 'var(--text-secondary)', fontSize: '14px', fontWeight: '600', marginBottom: '8px' }}>RECEITA (MÊS)</p>
-              <h2 style={{ fontSize: '32px', fontWeight: 'bold' }}>R$ {stats.monthlyIncome.toFixed(2)}</h2>
-            </div>
-            <div style={{ padding: '12px', backgroundColor: 'rgba(16, 185, 129, 0.1)', borderRadius: '12px', color: 'var(--success)' }}>
-              <TrendingUp size={24} />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '32px' }}>
-        <section>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-            <h2 style={{ fontSize: '20px', fontWeight: 'bold' }}>Sessões para Hoje</h2>
-            <button
-              onClick={() => onNavigate('calendar')}
-              style={{ color: 'var(--accent-primary)', fontSize: '14px', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '4px' }}
-            >
-              Ver Agenda Completa <ArrowRight size={16} />
-            </button>
+            <button type="button" className="link" onClick={() => onNavigate('calendar')}>Agenda completa <ArrowRight size={16} /></button>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            {nextSessions.length === 0 ? (
-              <div className="card glass" style={{ textAlign: 'center', padding: '40px' }}>
-                <CalendarIcon size={40} color="var(--text-secondary)" style={{ marginBottom: '12px', opacity: 0.3 }} />
-                <p style={{ color: 'var(--text-secondary)' }}>Nenhuma sessão agendada para hoje.</p>
-              </div>
-            ) : (
-              nextSessions.sort((a, b) => a.start_time.localeCompare(b.start_time)).map(session => (
-                <div
-                  key={session.id}
-                  className="card glass"
-                  onClick={() => onSelectSession(session.id)}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '16px 24px',
-                    cursor: 'pointer',
-                    transition: 'all 0.2s ease',
-                    borderLeft: `4px solid ${
-                        session.status === 'completed' ? 'var(--success)' : 
-                        (session.status === 'cancelled' || session.status === 'missed' ? 'var(--error)' : 'var(--accent-primary)')
-                    }`
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
-                    <div style={{ textAlign: 'center', minWidth: '60px' }}>
-                      <p style={{ fontSize: '18px', fontWeight: 'bold' }}>{new Date(session.start_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
-                    </div>
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <h4 style={{ fontWeight: 'bold', fontSize: '16px' }}>{session.patient_name}</h4>
-                        <div 
-                          title={session.payment_status === 'paid' ? 'Pago' : 'Pagamento Pendente'}
-                          style={{
-                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            width: '18px', height: '18px', borderRadius: '50%',
-                            backgroundColor: session.payment_status === 'paid' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-                            color: session.payment_status === 'paid' ? 'var(--success)' : 'var(--error)',
-                          }}
-                        >
-                          <DollarSign size={10} />
+          {total === 0 ? (
+            <div className="free">
+              <Logo variant="bare" size={72} />
+              <p className="t-h2">Dia livre na agenda.</p>
+              <p className="t-muted">Bom momento para colocar os prontuários em dia ou fazer um backup.</p>
+              <button type="button" className="btn-ghost" onClick={() => onNavigate('calendar', 'new-session')}>Agendar uma sessão</button>
+            </div>
+          ) : (
+            <div className="tl">
+              {sorted.map((s, i) => {
+                const st = statusKey(s.status);
+                const isNext = nextSession?.id === s.id;
+                const paid = s.payment_status === 'paid';
+                return (
+                  <React.Fragment key={s.id}>
+                    {i === nowIndex && renderNow()}
+                    <div className={`tl-item rise d${Math.min(i + 1, 6)}`}>
+                      <span className="tl-time">{timeOf(s.start_time)}</span>
+                      <span className={`tl-dot ${st}`} />
+                      <div className={`tl-card ${isNext ? 'is-next' : ''} ${flashId === s.id ? 'flash' : ''}`}>
+                        <Avatar name={s.patient_name} size="sm" />
+                        <div className="grow">
+                          <button type="button" className="tl-name" onClick={() => onSelectSession(s.id)}>{s.patient_name}</button>
+                          <p className="t-xs t-muted ellipsis">
+                            {brl(s.payment_value)}{s.notes ? ` · ${s.notes}` : ''}
+                          </p>
                         </div>
+                        <span className={`chip s-${st}`}>{STATUS_LABEL[st]}</span>
+                        <span className={`coin ${paid ? 'paid' : 'pending'}`} title={paid ? 'Pago' : 'Pagamento pendente'} aria-label={paid ? 'Pago' : 'Pagamento pendente'}>$</span>
+                        {st === 'scheduled' && (
+                          <div className="tl-acts">
+                            <button type="button" className="mini ok" onClick={() => setSessionStatus(s, 'completed')} aria-label={`Marcar sessão de ${s.patient_name} como realizada`} title="Realizada">
+                              <Check size={16} />
+                            </button>
+                            <button type="button" className="mini no" onClick={() => setSessionStatus(s, 'missed')} aria-label={`Registrar falta de ${s.patient_name}`} title="Falta">
+                              <X size={16} />
+                            </button>
+                          </div>
+                        )}
                       </div>
-                      <p style={{ fontSize: '13px', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                        {session.status === 'completed' ? <CheckCircle size={12} color="var(--success)" /> : 
-                         (session.status === 'cancelled' || session.status === 'missed' ? <Clock size={12} color="var(--error)" /> : <Clock size={12} />)}
-                        {session.status === 'completed' ? 'Realizada' : 
-                         (session.status === 'cancelled' ? 'Cancelada' : (session.status === 'missed' ? 'Falta' : 'Agendada'))}
+                    </div>
+                  </React.Fragment>
+                );
+              })}
+              {nowIndex === -1 && renderNow()}
+            </div>
+          )}
+        </section>
+
+        <div className="stack">
+          <section className="card rise d5" aria-labelledby="ac-h">
+            <div className="card-h">
+              <h2 className="t-h2" id="ac-h">A receber</h2>
+              <button type="button" className="link" onClick={() => onNavigate('reports')}>Relatórios <ArrowRight size={16} /></button>
+            </div>
+            {openItems.length === 0 ? (
+              <p className="t-sm t-muted">Nenhum acerto ou sessão em aberto nas próximas duas semanas.</p>
+            ) : (
+              <div className="col">
+                {openItems.map(item => (
+                  <div className="bill" key={`${item.kind}-${item.id}`}>
+                    <Avatar name={item.patient_name} size="sm" />
+                    <div className="grow">
+                      <button type="button" className="strong ellipsis" style={{ display: 'block', maxWidth: '100%', textAlign: 'left' }} onClick={() => onSelectPatient(item.patient_id)}>
+                        {item.patient_name}
+                      </button>
+                      <p className="t-xs t-muted">
+                        {item.kind === 'billing'
+                          ? `Acerto · vence ${new Date(item.date).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' })}`
+                          : `Sessão de ${new Date(item.date).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' })} · em aberto`}
                       </p>
                     </div>
+                    <div className="col" style={{ alignItems: 'flex-end', gap: 6 }}>
+                      <b className="num">{brl(item.amount)}</b>
+                      <button type="button" className="pay-btn" onClick={() => markPaid(item)}>Marcar pago</button>
+                    </div>
                   </div>
-                  <button className="btn-ghost" style={{ padding: '8px' }}>
-                    <ArrowRight size={20} color="var(--accent-primary)" />
-                  </button>
-                </div>
-              ))
+                ))}
+              </div>
             )}
-          </div>
-        </section>
+          </section>
 
-        <section>
-          <h2 style={{ fontSize: '20px', fontWeight: 'bold', marginBottom: '20px' }}>Acesso Rápido</h2>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            <button
-              className="card glass"
-              onClick={() => onNavigate('patients')}
-              style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: '16px', padding: '20px' }}
-            >
-              <div style={{ padding: '10px', backgroundColor: 'var(--accent-primary)', borderRadius: '10px', color: 'white' }}>
-                <Plus size={20} />
-              </div>
-              <span style={{ fontWeight: '600', color: 'var(--text-primary)' }}>Novo Paciente</span>
-            </button>
-            <button
-              className="card glass"
-              onClick={() => onNavigate('calendar')}
-              style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: '16px', padding: '20px' }}
-            >
-              <div style={{ padding: '10px', backgroundColor: 'var(--warning)', borderRadius: '10px', color: 'white' }}>
-                <CalendarIcon size={20} />
-              </div>
-              <span style={{ fontWeight: '600', color: 'var(--text-primary)' }}>Agendar Sessão</span>
-            </button>
-          </div>
-        </section>
+          <section className="card rise d6" aria-labelledby="hz-h">
+            <div className="card-h">
+              <h2 className="t-h2" id="hz-h">No horizonte</h2>
+              <button type="button" className="link" onClick={() => onNavigate('settings')}>Feriados</button>
+            </div>
+            {horizonList.length === 0 ? (
+              <p className="t-sm t-muted">Nenhum feriado nos próximos 60 dias.</p>
+            ) : (
+              horizonList.map(h => {
+                const d = new Date(h.date + 'T12:00:00');
+                const count = upcoming[h.date] || 0;
+                return (
+                  <div className="hz" key={h.date + h.name}>
+                    <div className="hz-date"><b>{d.getDate()}</b><span>{d.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '')}</span></div>
+                    <div className="grow">
+                      <p className="strong">{h.name}</p>
+                      <p className="t-xs t-muted">Feriado {HOLIDAY_LABEL[h.type]} · {d.toLocaleDateString('pt-BR', { weekday: 'long' })}</p>
+                      {count > 0 && (
+                        <p className="warn"><AlertTriangle size={14} />{count} {count === 1 ? 'sessão marcada' : 'sessões marcadas'} nesse dia</p>
+                      )}
+                    </div>
+                    {count > 0 && <button type="button" className="btn-ghost btn-sm" onClick={() => onNavigate('calendar')}>Revisar</button>}
+                  </div>
+                );
+              })
+            )}
+          </section>
+        </div>
       </div>
-
-      {selectedSession && (
-        <SessionDialog
-          session={selectedSession}
-          onClose={() => setSelectedSession(null)}
-          onUpdate={fetchData}
-        />
-      )}
+      {toast}
     </div>
   );
 };

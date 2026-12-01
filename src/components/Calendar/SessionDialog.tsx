@@ -1,7 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { X, Clock, DollarSign, Trash2, Calendar as CalendarIcon, Save, Repeat, AlertCircle } from 'lucide-react';
+import { Trash2, Save, Repeat, AlertTriangle, ArrowRight, Flag, Lightbulb } from 'lucide-react';
 import { execSQL, querySQL } from '../../db/db';
 import { useHolidays } from '../../hooks/useHolidays';
+import Avatar from '../ui/Avatar';
+import { Dialog, CloseButton } from '../ui/Overlay';
+import { HOLIDAY_LABEL, METHOD_LABEL, PAYMENT_LABEL, RECURRENCE_LABEL, parseMoney, moneyInput } from '../../utils/format';
 
 interface Session {
   id: string;
@@ -22,26 +25,38 @@ interface SessionDialogProps {
   session: Session;
   onClose: () => void;
   onUpdate: () => void;
+  onOpenDetail?: (id: string) => void;
 }
 
-const SessionDialog: React.FC<SessionDialogProps> = ({ session, onClose, onUpdate }) => {
+const STATUS_CHOICES: [string, string][] = [
+  ['scheduled', 'Agendada'],
+  ['completed', 'Realizada'],
+  ['missed', 'Falta do paciente'],
+  ['cancelled', 'Cancelada pelo paciente'],
+];
+
+const SessionDialog: React.FC<SessionDialogProps> = ({ session, onClose, onUpdate, onOpenDetail }) => {
   const [editedSession, setEditedSession] = useState({ ...session });
-  const [displayPrice, setDisplayPrice] = useState(session.payment_value?.toString() || '');
+  const [displayPrice, setDisplayPrice] = useState(session.payment_value != null ? moneyInput(session.payment_value) : '');
   const [isSaving, setIsSaving] = useState(false);
   const notesRef = React.useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (notesRef.current) {
-      notesRef.current.focus();
+      notesRef.current.focus({ preventScroll: true });
     }
   }, []);
   const [patientBilling, setPatientBilling] = useState<{ payer_name: string; billing_cycle: string } | null>(null);
 
   useEffect(() => {
     const fetchBilling = async () => {
-      const result: any = await querySQL('SELECT payer_name, billing_cycle FROM patients WHERE id = ?', [session.patient_id]);
-      if (result && result[0]) {
-        setPatientBilling(result[0]);
+      try {
+        const result: any = await querySQL('SELECT payer_name, billing_cycle FROM patients WHERE id = ?', [session.patient_id]);
+        if (result && result[0]) {
+          setPatientBilling(result[0]);
+        }
+      } catch (err) {
+        console.warn('Dados de cobrança indisponíveis:', err);
       }
     };
     fetchBilling();
@@ -49,7 +64,7 @@ const SessionDialog: React.FC<SessionDialogProps> = ({ session, onClose, onUpdat
 
   useEffect(() => {
     setEditedSession({ ...session });
-    setDisplayPrice(session.payment_value?.toString() || '');
+    setDisplayPrice(session.payment_value != null ? moneyInput(session.payment_value) : '');
   }, [session.id]);
 
   const [showConfirmDelete, setShowConfirmDelete] = useState<{ isSeries: boolean } | null>(null);
@@ -64,17 +79,17 @@ const SessionDialog: React.FC<SessionDialogProps> = ({ session, onClose, onUpdat
     setShowHolidaySaveConfirm(false);
     setIsSaving(true);
     try {
-      const finalRecurringId = editedSession.recurrence_period && !session.recurring_id 
-        ? crypto.randomUUID() 
+      const finalRecurringId = editedSession.recurrence_period && !session.recurring_id
+        ? crypto.randomUUID()
         : session.recurring_id;
 
       await execSQL(
-        `UPDATE sessions SET 
-          status = ?, 
-          payment_status = ?, 
-          payment_value = ?, 
-          payment_method = ?, 
-          notes = ?, 
+        `UPDATE sessions SET
+          status = ?,
+          payment_status = ?,
+          payment_value = ?,
+          payment_method = ?,
+          notes = ?,
           confirmed = ?,
           start_time = ?,
           recurrence_period = ?,
@@ -83,7 +98,7 @@ const SessionDialog: React.FC<SessionDialogProps> = ({ session, onClose, onUpdat
         [
           editedSession.status,
           editedSession.payment_status,
-          parseFloat(displayPrice) || 0,
+          parseMoney(displayPrice),
           editedSession.payment_method || null,
           editedSession.notes || null,
           editedSession.confirmed ? 1 : 0,
@@ -96,12 +111,13 @@ const SessionDialog: React.FC<SessionDialogProps> = ({ session, onClose, onUpdat
 
       if (finalRecurringId || editedSession.recurrence_period) {
         // Sempre sincroniza para garantir que o horizonte de 2 meses esteja preenchido
-        await (window as any).electronAPI.syncRecurringSessions();
+        await (window as any).electronAPI?.syncRecurringSessions?.();
       }
 
       // Sincroniza faturamento para atualizar os valores de "Acerto" no calendário
-      await (window as any).electronAPI.syncBillingReminders({ patientId: session.patient_id });
+      await (window as any).electronAPI?.syncBillingReminders?.({ patientId: session.patient_id });
 
+      window.dispatchEvent(new Event('data-changed'));
       onUpdate();
       onClose();
     } catch (err) {
@@ -126,17 +142,17 @@ const SessionDialog: React.FC<SessionDialogProps> = ({ session, onClose, onUpdat
       if (isSeries) {
         // Para a recorrência e deleta sessões futuras
         await execSQL(
-          `UPDATE sessions 
-            SET recurrence_period = NULL 
+          `UPDATE sessions
+            SET recurrence_period = NULL
             WHERE (recurring_id = ? OR id = ?)`,
           [session.recurring_id, session.recurring_id]
         );
 
         await execSQL(
-          `UPDATE sessions 
-            SET deleted_at = CURRENT_TIMESTAMP 
-            WHERE (recurring_id = ? OR id = ?) 
-            AND status = 'scheduled' 
+          `UPDATE sessions
+            SET deleted_at = CURRENT_TIMESTAMP
+            WHERE (recurring_id = ? OR id = ?)
+            AND status = 'scheduled'
             AND start_time >= ?`,
           [session.recurring_id, session.recurring_id, session.start_time]
         );
@@ -145,8 +161,9 @@ const SessionDialog: React.FC<SessionDialogProps> = ({ session, onClose, onUpdat
       }
 
       // Sincroniza faturamento para atualizar os valores de "Acerto" no calendário
-      await (window as any).electronAPI.syncBillingReminders({ patientId: session.patient_id });
+      await (window as any).electronAPI?.syncBillingReminders?.({ patientId: session.patient_id });
 
+      window.dispatchEvent(new Event('data-changed'));
       onUpdate();
       onClose();
     } catch (err) {
@@ -156,278 +173,185 @@ const SessionDialog: React.FC<SessionDialogProps> = ({ session, onClose, onUpdat
     }
   };
 
+  const start = new Date(editedSession.start_time);
+  const when = start.toLocaleString('pt-BR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const localValue = editedSession.start_time
+    ? new Date(start.getTime() - start.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+    : '';
+
   return (
-    <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100, padding: '20px' }}>
-      <div className="card glass" style={{ width: '100%', maxWidth: '550px', maxHeight: '90vh', overflowY: 'auto', position: 'relative' }}>
-        {showConfirmDelete && (
-          <div style={{ 
-            position: 'absolute', inset: 0, backgroundColor: 'var(--bg-secondary)', 
-            zIndex: 1200, display: 'flex', alignItems: 'center', justifyContent: 'center',
-            flexDirection: 'column', padding: '24px', textAlign: 'center', borderRadius: '16px',
-            border: '1px solid var(--border-color)'
-          }}>
-            <div style={{ padding: '16px', backgroundColor: 'rgba(239, 68, 68, 0.1)', borderRadius: '50%', marginBottom: '16px' }}>
-              <Trash2 size={32} color="var(--error)" />
-            </div>
-            <h3 style={{ fontWeight: 'bold', fontSize: '18px', marginBottom: '8px' }}>
-              {showConfirmDelete.isSeries ? 'Excluir Série?' : 'Excluir Sessão?'}
-            </h3>
-            <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '24px' }}>
-              {showConfirmDelete.isSeries 
-                ? 'Todos os agendamentos futuros desta série serão excluídos.' 
-                : 'Esta ação não pode ser desfeita.'}
-            </p>
-            <div style={{ display: 'flex', gap: '12px', width: '100%', maxWidth: '300px' }}>
-              <button onClick={() => setShowConfirmDelete(null)} className="btn-ghost" style={{ flex: 1, border: '1px solid var(--border-color)' }}>Voltar</button>
-              <button onClick={() => handleDelete(showConfirmDelete.isSeries)} className="btn-primary" style={{ flex: 1, backgroundColor: 'var(--error)', border: '1px solid rgba(0,0,0,0.1)' }}>Confirmar</button>
-            </div>
-          </div>
-        )}
-        {showHolidaySaveConfirm && currentHoliday && (
-          <div style={{ 
-            position: 'absolute', inset: 0, backgroundColor: 'var(--bg-secondary)', 
-            zIndex: 1250, display: 'flex', alignItems: 'center', justifyContent: 'center',
-            flexDirection: 'column', padding: '24px', textAlign: 'center', borderRadius: '16px',
-            border: '1px solid var(--border-color)'
-          }}>
-            <div style={{ padding: '16px', backgroundColor: 'rgba(245, 158, 11, 0.1)', borderRadius: '50%', marginBottom: '16px' }}>
-              <AlertCircle size={36} color="#f59e0b" />
-            </div>
-            <h3 style={{ fontWeight: 'bold', fontSize: '18px', marginBottom: '8px' }}>
-              Agendamento em Feriado
-            </h3>
-            <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '8px', maxWidth: '380px' }}>
-              Esta data coincide com um feriado {currentHoliday.type === 'national' ? 'nacional' : currentHoliday.type === 'state' ? 'estadual' : 'municipal'}:
-            </p>
-            <p style={{ fontSize: '15px', fontWeight: 'bold', color: currentHoliday.type === 'national' ? '#e11d48' : currentHoliday.type === 'state' ? '#2563eb' : '#d97706', marginBottom: '16px' }}>
-              🚩 {currentHoliday.name}
-            </p>
-            <p style={{ fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '24px' }}>
-              Deseja realmente manter e salvar a sessão nesta data?
-            </p>
-            <div style={{ display: 'flex', gap: '12px', width: '100%', maxWidth: '320px' }}>
-              <button onClick={() => setShowHolidaySaveConfirm(false)} className="btn-ghost" style={{ flex: 1, border: '1px solid var(--border-color)' }}>
-                Voltar e Ajustar
-              </button>
-              <button onClick={executeSave} className="btn-primary" style={{ flex: 1 }}>
-                Sim, Salvar
-              </button>
-            </div>
-          </div>
-        )}
-
-        <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <div style={{ width: '40px', height: '40px', borderRadius: '12px', backgroundColor: 'var(--accent-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white' }}>
-              <CalendarIcon size={20} />
-            </div>
-            <div>
-              <h2 style={{ fontSize: '18px', fontWeight: 'bold' }}>Detalhes da Sessão</h2>
-              <p style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>{session.patient_name}</p>
-            </div>
-          </div>
-          <button onClick={onClose} className="btn-ghost" style={{ padding: '8px' }}><X size={20} /></button>
-        </header>
-
-        {currentHoliday && (
-          <div style={{
-            padding: '10px 14px',
-            borderRadius: '8px',
-            backgroundColor: currentHoliday.type === 'national' ? 'rgba(225, 29, 72, 0.1)' : currentHoliday.type === 'state' ? 'rgba(37, 99, 235, 0.1)' : 'rgba(217, 119, 6, 0.1)',
-            border: `1px solid ${currentHoliday.type === 'national' ? 'rgba(225, 29, 72, 0.3)' : currentHoliday.type === 'state' ? 'rgba(37, 99, 235, 0.3)' : 'rgba(217, 119, 6, 0.3)'}`,
-            color: currentHoliday.type === 'national' ? '#e11d48' : currentHoliday.type === 'state' ? '#2563eb' : '#d97706',
-            fontSize: '13px',
-            marginBottom: '20px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '10px'
-          }}>
-            <AlertCircle size={18} />
-            <div>
-              <b>Feriado {currentHoliday.type === 'national' ? 'Nacional' : currentHoliday.type === 'state' ? 'Estadual' : 'Municipal'}:</b> {currentHoliday.name}
-              <div style={{ fontSize: '11px', opacity: 0.85, marginTop: '2px' }}>
-                Esta sessão está agendada para um dia de feriado oficial.
-              </div>
-            </div>
-          </div>
-        )}
-
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '24px' }}>
-          <div className="card" style={{ padding: '16px', backgroundColor: 'var(--bg-primary)', border: 'none' }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: '600', marginBottom: '12px', color: 'var(--text-secondary)' }}>
-              <Clock size={16} color="#38bdf8" strokeWidth={2.5} style={{ stroke: '#38bdf8' }} /> STATUS DA SESSÃO
-            </label>
-            <select
-              value={editedSession.status || 'scheduled'}
-              onChange={e => setEditedSession({ ...editedSession, status: e.target.value })}
-              style={{ width: '100%', padding: '8px' }}
-            >
-              <option value="scheduled">Agendada</option>
-              <option value="completed">Realizada (Concluída)</option>
-              <option value="cancelled">Cancelada pelo Paciente</option>
-              <option value="missed">Falta do Paciente</option>
-            </select>
-            {editedSession.status === 'cancelled' && (
-              <div style={{ marginTop: '10px', fontSize: '11px', color: 'var(--error)', backgroundColor: 'rgba(239, 68, 68, 0.08)', padding: '6px 10px', borderRadius: '6px', borderLeft: '3px solid var(--error)', lineHeight: '1.4' }}>
-                💡 <b>Dica de Assiduidade:</b> Considere reagendar o paciente para outra data nesta mesma semana.
-              </div>
-            )}
-            {editedSession.status === 'missed' && (
-              <div style={{ marginTop: '10px', fontSize: '11px', color: 'var(--warning)', backgroundColor: 'rgba(245, 158, 11, 0.08)', padding: '6px 10px', borderRadius: '6px', borderLeft: '3px solid var(--warning)', lineHeight: '1.4' }}>
-                💡 <b>Falta Identificada:</b> Considere enviar uma mensagem para reagendar e reengajar o paciente.
-              </div>
-            )}
-          </div>
-
-          <div className="card" style={{ padding: '16px', backgroundColor: 'var(--bg-primary)', border: 'none' }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: '600', marginBottom: '12px', color: 'var(--text-secondary)' }}>
-              <DollarSign size={16} color="#38bdf8" strokeWidth={2.5} style={{ stroke: '#38bdf8' }} /> PAGAMENTO
-            </label>
-            <select
-              value={editedSession.payment_status || 'pending'}
-              onChange={e => setEditedSession({ ...editedSession, payment_status: e.target.value })}
-              style={{ width: '100%', padding: '8px' }}
-            >
-              <option value="pending">Pendente</option>
-              <option value="paid">Pago</option>
-              <option value="refunded">Reembolsado</option>
-            </select>
+    <Dialog wide labelledBy="sd-h" onClose={onClose}>
+      {showConfirmDelete && (
+        <div className="dialog-cover">
+          <span className="av lg h1"><Trash2 size={30} /></span>
+          <h3 className="t-h2">{showConfirmDelete.isSeries ? 'Excluir a série?' : 'Excluir sessão?'}</h3>
+          <p className="t-muted" style={{ maxWidth: 360 }}>
+            {showConfirmDelete.isSeries ? 'Todos os agendamentos futuros desta série serão excluídos.' : 'Esta ação não pode ser desfeita.'}
+          </p>
+          <div className="row gap-8" style={{ width: '100%', maxWidth: 320 }}>
+            <button type="button" className="btn-ghost" style={{ flex: 1 }} onClick={() => setShowConfirmDelete(null)}>Voltar</button>
+            <button type="button" className="btn-danger" style={{ flex: 1 }} onClick={() => handleDelete(showConfirmDelete.isSeries)}>Confirmar</button>
           </div>
         </div>
-
-        {patientBilling && (patientBilling.payer_name || patientBilling.billing_cycle === 'monthly') && (
-          <div className="card" style={{ 
-            padding: '12px 16px', 
-            backgroundColor: 'rgba(14, 165, 233, 0.05)', 
-            border: '1px solid rgba(14, 165, 233, 0.2)', 
-            marginBottom: '24px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '12px'
-          }}>
-            <DollarSign size={20} color="var(--accent-primary)" />
-            <div style={{ flex: 1 }}>
-              <p style={{ fontSize: '13px', fontWeight: 'bold', color: 'var(--accent-primary)', marginBottom: '2px' }}>
-                LEMBRETE DE FATURAMENTO
-              </p>
-              <p style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-                {patientBilling.payer_name ? `Pagador: ${patientBilling.payer_name}` : 'Pagador: Próprio Paciente'} 
-                {patientBilling.billing_cycle === 'monthly' ? ' • Acerto Mensal (Fim do Mês)' : ' • Acerto por Sessão'}
-              </p>
-            </div>
-            {patientBilling.billing_cycle === 'monthly' && session.payment_status !== 'paid' && (
-              <span style={{ 
-                padding: '4px 8px', 
-                borderRadius: '6px', 
-                fontSize: '10px', 
-                backgroundColor: 'rgba(245, 158, 11, 0.1)', 
-                color: '#f59e0b',
-                fontWeight: 'bold',
-                textTransform: 'uppercase'
-              }}>
-                Pendente p/ Mensal
-              </span>
-            )}
+      )}
+      {showHolidaySaveConfirm && currentHoliday && (
+        <div className="dialog-cover">
+          <span className="av lg h3"><Flag size={30} /></span>
+          <h3 className="t-h2">Agendamento em feriado</h3>
+          <p className="t-muted" style={{ maxWidth: 380 }}>
+            Esta data coincide com um feriado {HOLIDAY_LABEL[currentHoliday.type]}: <b style={{ color: 'var(--ink)' }}>{currentHoliday.name}</b>. Deseja manter a sessão nesta data?
+          </p>
+          <div className="row gap-8" style={{ width: '100%', maxWidth: 340 }}>
+            <button type="button" className="btn-ghost" style={{ flex: 1 }} onClick={() => setShowHolidaySaveConfirm(false)}>Voltar e ajustar</button>
+            <button type="button" className="btn-primary" style={{ flex: 1 }} onClick={executeSave}>Sim, salvar</button>
           </div>
-        )}
-
-        <div style={{ marginBottom: '20px' }}>
-          <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500', color: 'var(--text-secondary)' }}>
-            <Repeat size={16} style={{ marginRight: '8px', verticalAlign: 'middle' }} /> Recorrência
-          </label>
-          <select 
-            value={editedSession.recurrence_period || 'none'} 
-            onChange={e => setEditedSession({ ...editedSession, recurrence_period: e.target.value === 'none' ? undefined : e.target.value })}
-            style={{ width: '100%' }}
-          >
-            <option value="none">Sem recorrência</option>
-            <option value="weekly">Semanal</option>
-            <option value="biweekly">Quinzenal</option>
-            <option value="monthly">Mensal</option>
-          </select>
         </div>
+      )}
 
-        <div style={{ marginBottom: '20px' }}>
-          <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500' }}>
-            <CalendarIcon size={16} color="#38bdf8" strokeWidth={2.5} style={{ stroke: '#38bdf8', marginRight: '8px', verticalAlign: 'middle' }} />
-            Horário da Sessão
-          </label>
-          <input
-            type="datetime-local"
-            value={
-              editedSession.start_time
-                ? (() => {
-                    const d = new Date(editedSession.start_time);
-                    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-                  })()
-                : ''
-            }
-            onChange={e => {
-              const localDate = new Date(e.target.value);
-              setEditedSession({ ...editedSession, start_time: localDate.toISOString() });
-            }}
-            style={{ width: '100%' }}
-          />
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '20px' }}>
+      <div className="row between" style={{ alignItems: 'flex-start' }}>
+        <div className="row">
+          <Avatar name={session.patient_name} />
           <div>
-            <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500' }}>Valor (R$)</label>
-            <input
-              type="text"
-              value={displayPrice}
-              onChange={e => setDisplayPrice(e.target.value)}
-              placeholder="0.00"
-              style={{ width: '100%' }}
-            />
-          </div>
-          <div>
-            <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500' }}>Meio de Pagamento</label>
-            <select
-              value={editedSession.payment_method || ''}
-              onChange={e => setEditedSession({ ...editedSession, payment_method: e.target.value })}
-              style={{ width: '100%', padding: '10px' }}
-            >
-              <option value="">Selecione...</option>
-              <option value="pix">PIX</option>
-              <option value="dinheiro">Dinheiro</option>
-              <option value="cartao">Cartão</option>
-              <option value="transferencia">Transferência</option>
-            </select>
+            <h2 className="t-h2" id="sd-h">{session.patient_name}</h2>
+            <p className="t-sm t-muted">
+              {when}
+              {editedSession.recurrence_period ? ` · ${RECURRENCE_LABEL[editedSession.recurrence_period]?.toLowerCase()}` : ''}
+            </p>
           </div>
         </div>
+        <CloseButton onClick={onClose} />
+      </div>
 
-        <div style={{ marginBottom: '24px' }}>
-          <label style={{ display: 'block', marginBottom: '8px', fontWeight: '500' }}>Observações Rápidas (Sessão)</label>
-          <textarea
-            ref={notesRef}
-            value={editedSession.notes || ''}
-            onChange={e => setEditedSession({ ...editedSession, notes: e.target.value })}
-            placeholder="Ex: Teve atraso, falou sobre tal tema..."
-            style={{ width: '100%', minHeight: '100px' }}
-          />
-        </div>
+      {currentHoliday && (
+        <p className="tip"><Flag size={16} /><span><b>Feriado {HOLIDAY_LABEL[currentHoliday.type]}:</b> {currentHoliday.name}. Esta sessão está marcada para um dia de feriado.</span></p>
+      )}
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div style={{ display: 'flex', gap: '12px' }}>
-            <button onClick={() => setShowConfirmDelete({ isSeries: false })} className="btn-ghost" disabled={isSaving} style={{ color: 'var(--error)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <Trash2 size={16} /> Excluir
+      <div className="field">
+        <span className="lbl">Status da sessão</span>
+        <div className="choices">
+          {STATUS_CHOICES.map(([key, label]) => (
+            <button key={key} type="button" className="choice" aria-pressed={(editedSession.status || 'scheduled') === key} onClick={() => setEditedSession({ ...editedSession, status: key })}>
+              {label}
             </button>
-            {session.recurring_id && (
-              <button onClick={() => setShowConfirmDelete({ isSeries: true })} className="btn-ghost" disabled={isSaving} style={{ color: 'var(--error)', fontSize: '12px' }}>
-                Excluir Série
+          ))}
+        </div>
+      </div>
+      {editedSession.status === 'cancelled' && (
+        <p className="tip sky pop-in"><Lightbulb size={16} /><span><b>Dica de assiduidade:</b> considere reagendar o paciente para outra data nesta mesma semana.</span></p>
+      )}
+      {editedSession.status === 'missed' && (
+        <p className="tip pop pop-in"><AlertTriangle size={16} /><span><b>Falta identificada:</b> considere enviar uma mensagem para reagendar e reengajar o paciente.</span></p>
+      )}
+
+      <div className="form-grid">
+        <div className="field">
+          <span className="lbl">Pagamento</span>
+          <div className="seg full" role="group" aria-label="Pagamento">
+            {Object.entries(PAYMENT_LABEL).map(([key, label]) => (
+              <button key={key} type="button" aria-pressed={(editedSession.payment_status || 'pending') === key} onClick={() => setEditedSession({ ...editedSession, payment_status: key })}>{label}</button>
+            ))}
+          </div>
+        </div>
+        <div className="field">
+          <label className="lbl" htmlFor="sd-value">Valor (R$)</label>
+          <input id="sd-value" type="text" inputMode="decimal" className="num" value={displayPrice} onChange={e => setDisplayPrice(e.target.value)} placeholder="0,00" />
+        </div>
+        <div className="field full">
+          <span className="lbl">Meio de pagamento</span>
+          <div className="choices">
+            {Object.entries(METHOD_LABEL).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className="choice"
+                aria-pressed={editedSession.payment_method === key}
+                onClick={() => setEditedSession({ ...editedSession, payment_method: editedSession.payment_method === key ? '' : key })}
+              >
+                {label}
               </button>
-            )}
-          </div>
-          <div style={{ display: 'flex', gap: '12px' }}>
-            <button onClick={onClose} className="btn-ghost">Cancelar</button>
-            <button onClick={handleSave} className="btn-primary" disabled={isSaving} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              {isSaving ? 'Salvando...' : <><Save size={18} /> Salvar Alterações</>}
-            </button>
+            ))}
           </div>
         </div>
       </div>
-    </div>
+
+      {patientBilling && (patientBilling.payer_name || patientBilling.billing_cycle === 'monthly') && (
+        <p className="tip brand">
+          <span style={{ flex: 1 }}>
+            <b>Lembrete de faturamento.</b>{' '}
+            {patientBilling.payer_name ? `Pagador: ${patientBilling.payer_name}` : 'Pagador: o próprio paciente'}
+            {patientBilling.billing_cycle === 'monthly' ? ' · acerto mensal' : ' · acerto por sessão'}
+          </span>
+          {patientBilling.billing_cycle === 'monthly' && session.payment_status !== 'paid' && <span className="chip p-pending">Pendente p/ mensal</span>}
+        </p>
+      )}
+
+      <div className="form-grid">
+        <div className="field full">
+          <span className="lbl"><Repeat size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />Recorrência</span>
+          <div className="choices">
+            {Object.entries(RECURRENCE_LABEL).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className="choice"
+                aria-pressed={(editedSession.recurrence_period || 'none') === key}
+                onClick={() => setEditedSession({ ...editedSession, recurrence_period: key === 'none' ? undefined : key })}
+              >
+                {key === 'none' ? 'Sem recorrência' : label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="field full">
+          <label className="lbl" htmlFor="sd-when">Data e horário</label>
+          <input
+            id="sd-when"
+            type="datetime-local"
+            value={localValue}
+            onChange={e => {
+              if (!e.target.value) return;
+              const localDate = new Date(e.target.value);
+              setEditedSession({ ...editedSession, start_time: localDate.toISOString() });
+            }}
+          />
+        </div>
+        <div className="field full">
+          <label className="lbl" htmlFor="sd-notes">Observações rápidas</label>
+          <textarea
+            id="sd-notes"
+            ref={notesRef}
+            value={editedSession.notes || ''}
+            onChange={e => setEditedSession({ ...editedSession, notes: e.target.value })}
+            placeholder="Ex: teve atraso, falou sobre tal tema…"
+            style={{ minHeight: 96 }}
+          />
+        </div>
+      </div>
+
+      <div className="row between wrap" style={{ gap: 10 }}>
+        <div className="row gap-4 wrap">
+          <button type="button" className="btn-quiet btn-sm" onClick={() => setShowConfirmDelete({ isSeries: false })} disabled={isSaving} style={{ color: 'var(--danger)' }}>
+            <Trash2 size={16} /> Excluir
+          </button>
+          {session.recurring_id && (
+            <button type="button" className="btn-quiet btn-sm" onClick={() => setShowConfirmDelete({ isSeries: true })} disabled={isSaving} style={{ color: 'var(--danger)' }}>
+              Excluir série
+            </button>
+          )}
+        </div>
+        <div className="row gap-8 wrap">
+          {onOpenDetail && (
+            <button type="button" className="link" onClick={() => { onClose(); onOpenDetail(session.id); }}>
+              Evolução <ArrowRight size={16} />
+            </button>
+          )}
+          <button type="button" className="btn-quiet" onClick={onClose}>Cancelar</button>
+          <button type="button" className="btn-primary" onClick={handleSave} disabled={isSaving}>
+            <Save size={18} /> {isSaving ? 'Salvando…' : 'Salvar'}
+          </button>
+        </div>
+      </div>
+    </Dialog>
   );
 };
 
