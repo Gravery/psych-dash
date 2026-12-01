@@ -11,10 +11,10 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg'],
       manifest: {
-        name: 'Psychology Dashboard',
+        name: 'psychdash',
         short_name: 'PsychDash',
         description: 'Dashboard offline para psicólogos',
-        theme_color: '#0ea5e9',
+        theme_color: '#0F5135',
         icons: [
           {
             src: 'favicon.svg',

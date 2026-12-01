@@ -1,9 +1,15 @@
-import React, { useState, useEffect } from 'react';
-import { ArrowLeft, Save, FileText, Plus, Clock, History, File, Download, Upload, DollarSign, Calendar as CalendarIcon, Repeat, Trash2, Smartphone, X } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { ArrowLeft, Save, FileText, Clock, File, Download, Upload, CalendarPlus, Trash2, Smartphone, Phone, Mail, Cake, PenLine, Repeat } from 'lucide-react';
 import { querySQL, execSQL } from '../../db/db';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import SessionDialog from '../Calendar/SessionDialog';
+import Avatar from '../ui/Avatar';
+import { Dialog, Drawer, CloseButton } from '../ui/Overlay';
+import { useToast } from '../ui/Toast';
+import { useHolidays } from '../../hooks/useHolidays';
+import { brl, localDateKey, moneyInput, parseMoney, plural, PAYMENT_LABEL, paymentKey, RECURRENCE_LABEL, STATUS_LABEL, statusKey } from '../../utils/format';
+import './patients.css';
 
 interface Document {
   id: string;
@@ -25,28 +31,50 @@ interface Patient {
   anamnesis?: string;
   status: string;
   created_at: string;
+  payer_name?: string;
+  billing_cycle?: string;
+  billing_day?: string | number;
 }
 
 interface PatientDetailProps {
   id: string | null;
   onBack: () => void;
+  onOpenSession?: (id: string) => void;
 }
 
-const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack }) => {
+type Tab = 'records' | 'anamnesis' | 'sessions' | 'docs' | 'data';
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'records', label: 'Prontuário' },
+  { id: 'anamnesis', label: 'Anamnese' },
+  { id: 'sessions', label: 'Sessões' },
+  { id: 'docs', label: 'Documentos' },
+  { id: 'data', label: 'Dados' },
+];
+
+const BRAND_RGB: [number, number, number] = [15, 81, 53];
+
+const extOf = (name: string) => {
+  const ext = (name.split('.').pop() || '').toUpperCase().slice(0, 4);
+  const cls = ['JPG', 'JPEG', 'PNG', 'GIF', 'WEBP', 'HEIC'].includes(ext) ? 'img' : ext === 'PDF' ? '' : 'doc';
+  return { ext: ext || 'ARQ', cls };
+};
+
+const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack, onOpenSession }) => {
   const [patient, setPatient] = useState<Patient | null>(null);
   const [medicalRecords, setMedicalRecords] = useState<any[]>([]);
   const [sessions, setSessions] = useState<any[]>([]);
   const [newRecord, setNewRecord] = useState('');
-  const [activeTab, setActiveTab] = useState<'records' | 'sessions' | 'data' | 'anamnesis' | 'docs'>('records');
+  const [activeTab, setActiveTab] = useState<Tab>('records');
   const [isSaving, setIsSaving] = useState(false);
   const [anamnesis, setAnamnesis] = useState('');
   const [documents, setDocuments] = useState<Document[]>([]);
   const [selectedSession, setSelectedSession] = useState<any | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [showMobileUpload, setShowMobileUpload] = useState(false);
   const [lanInfo, setLanInfo] = useState<{ ip: string; port: number; url: string; qrCode: string } | null>(null);
+  const [fileToDelete, setFileToDelete] = useState<{ id: string; name: string } | null>(null);
+  const { toast, showToast } = useToast();
   const [newSession, setNewSession] = useState({
     date: new Date().toISOString().split('T')[0],
     time: '09:00',
@@ -64,6 +92,7 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack }) => {
     billing_cycle: 'per_session',
     billing_day: ''
   });
+  const { isHoliday } = useHolidays(new Date().getFullYear());
 
   const fetchData = async () => {
     if (!id) return;
@@ -142,14 +171,6 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack }) => {
     };
   }, [id]);
 
-
-  useEffect(() => {
-    if (toast) {
-      const timer = setTimeout(() => setToast(null), 3000);
-      return () => clearTimeout(timer);
-    }
-  }, [toast]);
-
   const handleAddRecord = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newRecord.trim() || !id) return;
@@ -161,6 +182,7 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack }) => {
       );
       setNewRecord('');
       refreshLists();
+      showToast('Registro salvo no prontuário');
     } catch (err) {
       console.error('Error adding medical record:', err);
     } finally {
@@ -172,7 +194,9 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack }) => {
     if (!patient) return;
     const doc = new jsPDF();
     doc.setFontSize(20);
+    doc.setTextColor(...BRAND_RGB);
     doc.text(`Prontuário - ${patient.name}`, 20, 20);
+    doc.setTextColor(0);
     doc.setFontSize(12);
     doc.text(`CPF: ${patient.cpf || '---'} | Tel: ${patient.phone || '---'}`, 20, 30);
     doc.text(`Email: ${patient.email || '---'}`, 20, 37);
@@ -192,13 +216,15 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack }) => {
     });
 
     doc.save(`${patient.name.replace(/\s+/g, '_')}_prontuario.pdf`);
+    showToast('Prontuário exportado em PDF');
   };
 
   const toggleSessionPayment = async (sessionId: string, currentStatus: string) => {
     const newStatus = currentStatus === 'paid' ? 'pending' : 'paid';
     try {
       await execSQL('UPDATE sessions SET payment_status = ? WHERE id = ?', [newStatus, sessionId]);
-      fetchData();
+      refreshLists();
+      window.dispatchEvent(new Event('data-changed'));
     } catch (err) {
       console.error('Error toggling payment status:', err);
     }
@@ -214,13 +240,14 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack }) => {
         [editForm.name, editForm.cpf.replace(/\D/g, ''), editForm.phone.replace(/\D/g, ''), editForm.email, editForm.address, anamnesis, editForm.payer_name, editForm.billing_cycle, editForm.billing_day || null, id]
       );
 
-      await (window as any).electronAPI.syncBillingReminders({ patientId: id });
+      await (window as any).electronAPI?.syncBillingReminders?.({ patientId: id });
 
       await fetchData();
-      setToast({ message: 'Dados atualizados com sucesso!', type: 'success' });
+      window.dispatchEvent(new Event('data-changed'));
+      showToast(activeTab === 'anamnesis' ? 'Anamnese salva' : 'Dados atualizados com sucesso');
     } catch (err) {
       console.error('Error updating patient:', err);
-      setToast({ message: 'Erro ao salvar dados.', type: 'error' });
+      showToast('Erro ao salvar dados.', { type: 'error' });
     } finally {
       setIsSaving(false);
     }
@@ -233,7 +260,7 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack }) => {
       const res = await (window as any).electronAPI.file.upload(id, category);
       if (res.success) {
         refreshLists();
-        setToast({ message: 'Documento anexado!', type: 'success' });
+        showToast('Documento anexado');
       }
     } catch (err) {
       console.error('Error uploading file:', err);
@@ -246,30 +273,35 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack }) => {
     await (window as any).electronAPI.file.open(path);
   };
 
-  const handleFileDelete = async (id: string, name: string) => {
-    if (!window.confirm(`Tem certeza que deseja excluir o arquivo "${name}"?`)) return;
+  const handleFileDelete = async () => {
+    if (!fileToDelete) return;
+    const { id: fileId } = fileToDelete;
+    setFileToDelete(null);
 
     const api = (window as any).electronAPI;
     if (!api?.file?.delete) {
       console.error('API de exclusão não encontrada. Reinicie o aplicativo.');
-      setToast({ message: 'Erro técnico: Reinicie o app para aplicar a atualização.', type: 'error' });
+      showToast('Erro técnico: reinicie o app para aplicar a atualização.', { type: 'error' });
       return;
     }
 
-    const res = await api.file.delete(id);
+    const res = await api.file.delete(fileId);
     if (res.success) {
       refreshLists();
-      setToast({ message: 'Arquivo excluído!', type: 'success' });
+      showToast('Arquivo excluído');
     } else {
-      setToast({ message: 'Erro ao excluir arquivo.', type: 'error' });
+      showToast('Erro ao excluir arquivo.', { type: 'error' });
     }
   };
 
   const handleOpenMobileUpload = async (category: string = 'general') => {
     if ((window as any).electronAPI?.getLanInfo) {
+      setLanInfo(null);
+      setShowMobileUpload(true);
       const info = await (window as any).electronAPI.getLanInfo({ patientId: id, category });
       setLanInfo(info);
-      setShowMobileUpload(true);
+    } else {
+      showToast('O envio pelo celular funciona no aplicativo desktop.', { type: 'error' });
     }
   };
 
@@ -280,7 +312,7 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack }) => {
 
     const files = e.dataTransfer.files;
     if (files.length > 0) {
-      setToast({ message: 'Para segurança, utilize o botão "Anexar" para selecionar arquivos.', type: 'error' });
+      showToast('Por segurança, use o botão "Anexar" para selecionar arquivos.', { type: 'error' });
     }
   };
 
@@ -291,7 +323,7 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack }) => {
     e.preventDefault();
     setIsSaving(true);
     const startDateTime = `${newSession.date}T${newSession.time}:00`;
-    const value = parseFloat(newSession.payment_value) || patient?.session_value || 0;
+    const value = parseMoney(newSession.payment_value) || patient?.session_value || 0;
     const recurringId = newSession.recurrence !== 'none' ? crypto.randomUUID() : null;
 
     try {
@@ -301,7 +333,7 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack }) => {
       );
 
       if (newSession.recurrence !== 'none') {
-        let nextDate = new Date(startDateTime);
+        const nextDate = new Date(startDateTime);
         if (newSession.recurrence === 'weekly') nextDate.setDate(nextDate.getDate() + 7);
         else if (newSession.recurrence === 'biweekly') nextDate.setDate(nextDate.getDate() + 14);
         else if (newSession.recurrence === 'monthly') nextDate.setMonth(nextDate.getMonth() + 1);
@@ -314,6 +346,8 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack }) => {
 
       setShowAddModal(false);
       refreshLists();
+      window.dispatchEvent(new Event('data-changed'));
+      showToast(newSession.recurrence !== 'none' ? 'Sessões agendadas' : 'Sessão agendada');
     } catch (err) {
       console.error('Error adding session:', err);
     } finally {
@@ -331,7 +365,7 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack }) => {
 
     const doc = new jsPDF();
     doc.setFontSize(22);
-    doc.setTextColor(14, 165, 233); // Primary accent
+    doc.setTextColor(...BRAND_RGB);
     doc.text("RECIBO DE PRESTAÇÃO DE SERVIÇOS", 105, 20, { align: 'center' });
 
     doc.setFontSize(12);
@@ -350,7 +384,7 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack }) => {
       head: [['Data', 'Descrição', 'Valor']],
       body: tableData,
       theme: 'striped',
-      headStyles: { textColor: [255, 255, 255], fontStyle: 'bold', fillColor: [14, 165, 233] },
+      headStyles: { textColor: [255, 255, 255], fontStyle: 'bold', fillColor: BRAND_RGB },
       styles: { fontSize: 10 }
     });
 
@@ -360,599 +394,412 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack }) => {
     doc.text(`TOTAL DO MÊS: R$ ${total.toFixed(2)}`, 140, finalY);
 
     doc.save(`Recibo_${patient.name.replace(/\s+/g, '_')}_${now.getMonth() + 1}.pdf`);
+    showToast('Cobrança do mês gerada em PDF');
   };
+
+  const stats = useMemo(() => {
+    const done = sessions.filter(s => s.status === 'completed').length;
+    const missed = sessions.filter(s => s.status === 'missed').length;
+    const nowIso = new Date().toISOString();
+    const due = sessions
+      .filter(s => s.payment_status === 'pending' && (s.status === 'completed' || s.status === 'missed') && s.start_time < nowIso)
+      .reduce((acc, s) => acc + (s.payment_value || 0), 0);
+    return { done, missed, attendance: done + missed > 0 ? Math.round((done / (done + missed)) * 100) : null, due };
+  }, [sessions]);
+
+  const timeline = useMemo(() => [
+    ...medicalRecords.map(r => ({ ...r, type: 'manual' })),
+    ...sessions.filter(s => s.notes && s.notes.trim() && s.type !== 'billing').map(s => ({ ...s, type: 'session', content: s.notes, created_at: s.start_time })),
+    ...documents.filter(d => d.category === 'timeline').map(d => ({ ...d, type: 'file', content: d.name, created_at: d.created_at, path: d.path }))
+  ].sort((a, b) => b.created_at.localeCompare(a.created_at)), [medicalRecords, sessions, documents]);
+
+  const lastNotes = useMemo(() => {
+    const nowIso = new Date().toISOString();
+    return sessions.find(s => s.start_time <= nowIso && s.notes && s.notes.trim()) || null;
+  }, [sessions]);
+
+  const upcoming = useMemo(() => {
+    const nowIso = new Date().toISOString();
+    return sessions.filter(s => s.start_time >= nowIso && s.status === 'scheduled').sort((a, b) => a.start_time.localeCompare(b.start_time)).slice(0, 3);
+  }, [sessions]);
 
   if (!patient) return null;
 
   const generalDocs = documents.filter(d => !d.category || d.category === 'general');
   const anamnesisDocs = documents.filter(d => d.category === 'anamnesis');
+  const tabIndex = TABS.findIndex(t => t.id === activeTab);
+  const age = patient.birth_date ? Math.floor((Date.now() - new Date(patient.birth_date + 'T12:00:00').getTime()) / 31557600000) : null;
+  const monthly = patient.billing_cycle === 'monthly';
+
+  const fileCard = (doc: Document) => {
+    const { ext, cls } = extOf(doc.name);
+    return (
+      <div key={doc.id} className="fcard">
+        <span className={`ftype ${cls}`}>{ext}</span>
+        <button type="button" className="fopen strong ellipsis" style={{ textAlign: 'left' }} onClick={() => handleFileOpen(doc.path)} title={doc.name}>
+          {doc.name}
+        </button>
+        <span className="t-xs t-muted">{new Date(doc.created_at).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+        <button type="button" className="icon-btn sm plain danger fdel" aria-label={`Excluir ${doc.name}`} onClick={() => setFileToDelete({ id: doc.id, name: doc.name })}>
+          <Trash2 size={16} />
+        </button>
+      </div>
+    );
+  };
 
   return (
-    <div style={{ maxWidth: '1200px', margin: '0 auto', position: 'relative' }}>
-      {toast && (
-        <div style={{
-          position: 'fixed', top: '24px', left: '50%', transform: 'translateX(-50%)',
-          backgroundColor: toast.type === 'success' ? 'var(--success)' : 'var(--error)',
-          color: 'white', padding: '12px 24px', borderRadius: '12px', zIndex: 9999,
-          boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)', fontWeight: '600', animation: 'slideUp 0.3s ease'
-        }}>
-          {toast.message}
-          <style>{`@keyframes slideUp { from { transform: translate(-50%, 20px); opacity: 0; } to { transform: translate(-50%, 0); opacity: 1; } }`}</style>
-        </div>
-      )}
+    <div>
+      <button type="button" className="back" onClick={onBack}><ArrowLeft size={18} /> Pacientes</button>
 
-      {showMobileUpload && (
-        <div style={{
-          position: 'fixed',
-          top: 0, left: 0, right: 0, bottom: 0,
-          backgroundColor: 'rgba(0,0,0,0.5)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          zIndex: 1000,
-          backdropFilter: 'blur(4px)'
-        }}>
-          <div className="card glass" style={{ width: '400px', padding: '32px', textAlign: 'center', position: 'relative' }}>
-            <button
-              onClick={() => setShowMobileUpload(false)}
-              style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary)' }}
-            >
-              <X size={24} />
-            </button>
-            <Smartphone size={48} color="var(--accent-primary)" style={{ marginBottom: '16px' }} />
-            <h3 style={{ fontWeight: 'bold', marginBottom: '8px' }}>Receber do Celular</h3>
-            <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '24px' }}>
-              Aponte a câmera do seu celular para o código abaixo para enviar arquivos via Wi-Fi.
-            </p>
-
-            <div style={{ backgroundColor: 'white', padding: '16px', borderRadius: '12px', display: 'inline-block', marginBottom: '16px' }}>
-              {lanInfo?.qrCode ? (
-                <img
-                  src={lanInfo.qrCode}
-                  alt="QR Code"
-                  style={{ width: '200px', height: '200px' }}
-                />
-              ) : (
-                <div style={{ width: '200px', height: '200px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  Gerando...
-                </div>
-              )}
-            </div>
-
-            <p style={{ fontSize: '12px', color: 'var(--text-secondary)', wordBreak: 'break-all' }}>
-              {lanInfo?.url}
-            </p>
-            <div style={{ marginTop: '20px', padding: '12px', backgroundColor: 'rgba(14, 165, 233, 0.1)', borderRadius: '8px', fontSize: '12px' }}>
-              Certifique-se que o celular está no mesmo Wi-Fi que este computador.
-            </div>
+      <section className="card prof rise">
+        <Avatar name={patient.name} size="lg" />
+        <div className="prof-info">
+          <h1 className="t-h1">{patient.name}</h1>
+          <div className="row wrap gap-8">
+            <span className={`chip ${patient.status === 'active' ? 's-completed' : 's-cancelled'}`}>{patient.status === 'active' ? 'Em atendimento' : 'Inativo'}</span>
+            <span className="chip plain">{monthly ? `Mensal${patient.billing_day ? ` · dia ${patient.billing_day}` : ''}` : 'Por sessão'} · {brl(patient.session_value, false)}</span>
+            {patient.payer_name && <span className="chip plain">Resp.: {patient.payer_name}</span>}
+            {patient.created_at && <span className="chip plain">Desde {new Date(patient.created_at.replace(' ', 'T')).toLocaleDateString('pt-BR', { month: 'short', year: 'numeric' }).replace('.', '')}</span>}
+          </div>
+          <div className="prof-contact">
+            <span><Phone size={15} /><span className="num">{patient.phone ? formatPhone(patient.phone) : 'Sem telefone'}</span></span>
+            {patient.email && <span><Mail size={15} />{patient.email}</span>}
+            {patient.birth_date && <span><Cake size={15} />{new Date(patient.birth_date + 'T12:00:00').toLocaleDateString('pt-BR')}{age !== null ? ` · ${age} anos` : ''}</span>}
+            <span className="num">CPF {patient.cpf ? formatCPF(patient.cpf) : 'não informado'}</span>
           </div>
         </div>
-      )}
-
-      <button onClick={onBack} className="btn-ghost" style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '24px' }}>
-        <ArrowLeft size={18} /> Voltar para lista
-      </button>
-
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '32px' }}>
-        <div>
-          <h1 style={{ fontSize: '32px', fontWeight: 'bold', marginBottom: '8px' }}>{patient.name}</h1>
-          <div style={{ display: 'flex', gap: '16px', color: 'var(--text-secondary)', fontSize: '14px' }}>
-            <span>CPF: {patient.cpf || 'Não informado'}</span>
-            <span>Tel: {patient.phone}</span>
-          </div>
+        <div className="prof-acts">
+          <button type="button" className="btn-ghost" onClick={handleGenerateBillingPDF}><Download size={18} /> Cobrança do mês</button>
+          <button type="button" className="btn-ghost" onClick={handleExportPDF}><FileText size={18} /> Exportar prontuário</button>
+          <button type="button" className="btn-primary" onClick={() => setShowAddModal(true)}><CalendarPlus size={18} /> Agendar</button>
         </div>
-        <div style={{ display: 'flex', gap: '12px' }}>
-          <button onClick={handleGenerateBillingPDF} className="btn-ghost" style={{ display: 'flex', alignItems: 'center', gap: '8px', border: '1px solid var(--border-color)' }}>
-            <Download size={18} /> Gerar Cobrança Mês
-          </button>
-          <button onClick={handleExportPDF} className="btn-ghost" style={{ display: 'flex', alignItems: 'center', gap: '8px', border: '1px solid var(--border-color)' }}>
-            <FileText size={18} /> Exportar Prontuário PDF
-          </button>
-          <button onClick={() => setShowAddModal(true)} className="btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Plus size={18} /> Novo Agendamento
-          </button>
-        </div>
-      </header>
+      </section>
 
-      {/* Tabs */}
-      <div style={{ display: 'flex', borderBottom: '1px solid var(--border-color)', gap: '40px', marginBottom: '32px' }}>
-        <button onClick={() => setActiveTab('records')} style={{ paddingBottom: '12px', borderBottom: `2px solid ${activeTab === 'records' ? 'var(--accent-primary)' : 'transparent'}`, color: activeTab === 'records' ? 'var(--accent-primary)' : 'var(--text-secondary)', fontWeight: '600' }}>
-          Prontuário Clínico
-        </button>
-        <button onClick={() => setActiveTab('anamnesis')} style={{ paddingBottom: '12px', borderBottom: `2px solid ${activeTab === 'anamnesis' ? 'var(--accent-primary)' : 'transparent'}`, color: activeTab === 'anamnesis' ? 'var(--accent-primary)' : 'var(--text-secondary)', fontWeight: '600' }}>
-          Anamnese
-        </button>
-        <button onClick={() => setActiveTab('sessions')} style={{ paddingBottom: '12px', borderBottom: `2px solid ${activeTab === 'sessions' ? 'var(--accent-primary)' : 'transparent'}`, color: activeTab === 'sessions' ? 'var(--accent-primary)' : 'var(--text-secondary)', fontWeight: '600' }}>
-          Histórico de Sessões
-        </button>
-        <button onClick={() => setActiveTab('docs')} style={{ paddingBottom: '12px', borderBottom: `2px solid ${activeTab === 'docs' ? 'var(--accent-primary)' : 'transparent'}`, color: activeTab === 'docs' ? 'var(--accent-primary)' : 'var(--text-secondary)', fontWeight: '600' }}>
-          Documentos Anexos
-        </button>
-        <button onClick={() => setActiveTab('data')} style={{ paddingBottom: '12px', borderBottom: `2px solid ${activeTab === 'data' ? 'var(--accent-primary)' : 'transparent'}`, color: activeTab === 'data' ? 'var(--accent-primary)' : 'var(--text-secondary)', fontWeight: '600' }}>
-          Dados Cadastrais
-        </button>
+      <section className="stats" aria-label="Indicadores">
+        <div className="stat rise d1"><p className="t-eyebrow">Realizadas</p><b>{stats.done}</b></div>
+        <div className="stat rise d2"><p className="t-eyebrow">Faltas</p><b>{stats.missed}</b></div>
+        <div className="stat rise d3">
+          <p className="t-eyebrow">Assiduidade</p>
+          <b>{stats.attendance === null ? '—' : `${stats.attendance}%`}</b>
+          {stats.attendance !== null && <div className="bar"><span style={{ width: `${stats.attendance}%` }} /></div>}
+        </div>
+        <div className="stat rise d4">
+          <p className="t-eyebrow">Financeiro</p>
+          <b style={{ color: stats.due > 0 ? 'var(--pop-text)' : 'var(--brand-text)' }}>{stats.due > 0 ? brl(stats.due, false) : 'Em dia'}</b>
+        </div>
+      </section>
+
+      <div className="tabs-wrap rise d4">
+        <div className="tabs" role="tablist" aria-label="Seções do paciente">
+          {TABS.map(t => (
+            <button key={t.id} type="button" role="tab" aria-selected={activeTab === t.id} onClick={() => setActiveTab(t.id)}>{t.label}</button>
+          ))}
+          <span className="tab-ink" aria-hidden="true" style={{ transform: `translateX(${tabIndex * 100}%)` }} />
+        </div>
       </div>
 
       {activeTab === 'records' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 300px', gap: '32px' }}>
-          <section>
-            <div className="card glass" style={{ marginBottom: '32px' }}>
-              <h3 style={{ marginBottom: '16px', fontWeight: 'bold' }}>Adicionar Evolução Clínica</h3>
-              <form onSubmit={handleAddRecord}>
-                <textarea
-                  value={newRecord}
-                  onChange={(e) => setNewRecord(e.target.value)}
-                  placeholder="Escreva as anotações profundas da última sessão..."
-                  style={{ width: '100%', minHeight: '150px', marginBottom: '16px' }}
-                />
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div style={{ display: 'flex', gap: '8px' }}>
-                    <button type="button" onClick={() => handleOpenMobileUpload('timeline')} className="btn-ghost" style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', border: '1px solid var(--border-color)', color: 'var(--accent-primary)' }}>
-                      <Smartphone size={14} /> Receber do Celular
-                    </button>
-                    <button type="button" onClick={() => handleFileUpload('timeline')} className="btn-ghost" style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', border: '1px solid var(--border-color)' }}>
-                      <Upload size={14} /> Anexar Arquivo
-                    </button>
-                  </div>
-                  <button type="submit" className="btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <Save size={18} /> Salvar no Prontuário
-                  </button>
+        <div className="split" role="tabpanel">
+          <div className="stack">
+            <form className="card composer rise" onSubmit={handleAddRecord}>
+              <div className="row between wrap">
+                <h2 className="t-h2">Nova evolução</h2>
+                <div className="row gap-6 wrap">
+                  <button type="button" className="btn-quiet btn-sm" onClick={() => handleOpenMobileUpload('timeline')}><Smartphone size={16} /> Do celular</button>
+                  <button type="button" className="btn-quiet btn-sm" onClick={() => handleFileUpload('timeline')}><Upload size={16} /> Anexar arquivo</button>
                 </div>
-              </form>
-            </div>
+              </div>
+              <label className="sr" htmlFor="new-record">Texto da evolução</label>
+              <textarea id="new-record" value={newRecord} onChange={e => setNewRecord(e.target.value)} placeholder="Escreva as anotações da sessão…" style={{ minHeight: 150 }} />
+              <div className="row between wrap">
+                <p className="t-xs t-muted">Fica registrado com a data e a hora de agora.</p>
+                <button type="submit" className="btn-primary" disabled={!newRecord.trim() || isSaving}><Save size={18} /> Salvar no prontuário</button>
+              </div>
+            </form>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-              {[
-                ...medicalRecords.map(r => ({ ...r, type: 'manual' })),
-                ...sessions.filter(s => s.notes && s.notes.trim() && s.type !== 'billing').map(s => ({ ...s, type: 'session', content: s.notes, created_at: s.start_time })),
-                ...documents.filter(d => d.category === 'timeline').map(d => ({ ...d, type: 'file', content: d.name, created_at: d.created_at, path: d.path }))
-              ].sort((a, b) => b.created_at.localeCompare(a.created_at)).map(record => (
-                <div key={record.id} className="card glass" style={{ borderLeft: `4px solid ${record.type === 'session' ? 'var(--accent-primary)' : record.type === 'file' ? '#3b82f6' : 'var(--success)'}` }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '12px', color: 'var(--text-secondary)', fontSize: '13px' }}>
-                    <span style={{ fontWeight: '600', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      {record.type === 'session' ? <Clock size={16} color="#38bdf8" /> : record.type === 'file' ? <File size={16} color="#3b82f6" /> : <FileText size={16} color="#38bdf8" />}
-                      {record.type === 'session' ? 'Evolução de Sessão' : record.type === 'file' ? 'Arquivo Anexado' : 'Anotação Manual'}
-                    </span>
-                    <span>{new Date(record.created_at).toLocaleString('pt-BR')}</span>
-                  </div>
+            {timeline.length === 0 ? (
+              <div className="card empty"><p>O prontuário ainda está vazio. A primeira evolução aparece aqui.</p></div>
+            ) : timeline.map((record: any, i: number) => (
+              <article key={`${record.type}-${record.id}`} className={`rec rise d${Math.min(i + 1, 6)}`}>
+                <span className={`rec-ico ${record.type}`}>
+                  {record.type === 'session' ? <Clock size={18} /> : record.type === 'file' ? <File size={18} /> : <PenLine size={18} />}
+                </span>
+                <div className="grow">
+                  <p className="strong">{record.type === 'session' ? 'Evolução de sessão' : record.type === 'file' ? 'Arquivo anexado' : 'Anotação'}</p>
+                  <p className="t-xs t-muted">{new Date(record.created_at).toLocaleString('pt-BR', { dateStyle: 'long', timeStyle: 'short' })}</p>
                   {record.type === 'file' ? (
-                    <div
-                      onClick={() => handleFileOpen(record.path)}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '12px',
-                        padding: '12px',
-                        backgroundColor: 'rgba(59, 130, 246, 0.05)',
-                        borderRadius: '8px',
-                        border: '1px solid rgba(59, 130, 246, 0.2)',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      <File size={20} color="#3b82f6" />
-                      <span style={{ fontWeight: '600', fontSize: '14px' }}>{record.content}</span>
-                      <span style={{ fontSize: '11px', color: 'var(--text-secondary)', marginLeft: 'auto' }}>Clique para abrir</span>
-                    </div>
+                    <button type="button" className="file-chip" onClick={() => handleFileOpen(record.path)}><File size={16} />{record.content}<span className="t-xs t-muted">· abrir</span></button>
                   ) : (
-                    <p style={{ whiteSpace: 'pre-wrap', lineHeight: '1.6' }}>{record.content}</p>
+                    <p className="txt">{record.content}</p>
                   )}
                 </div>
-              ))}
-            </div>
-          </section>
-
-          <aside>
-            <div className="card glass" style={{ marginBottom: '20px' }}>
-              <h4 style={{ fontWeight: 'bold', marginBottom: '12px', fontSize: '14px' }}>ANOTAÇÕES RÁPIDAS</h4>
-              <p style={{ fontSize: '13px', color: 'var(--text-secondary)', fontStyle: 'italic' }}>
-                Anotações rápidas da última sessão aparecerão aqui para fácil consulta no início da próxima.
-              </p>
-            </div>
-          </aside>
-        </div>
-      )}
-
-      {activeTab === 'sessions' && (
-        <div className="card glass">
-          <h3 style={{ marginBottom: '24px', fontWeight: 'bold' }}>Histórico de Agendamentos e Pagamentos</h3>
-          <div style={{ width: '100%', overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-              <thead>
-                <tr style={{ borderBottom: '1px solid var(--border-color)', textAlign: 'left' }}>
-                  <th style={{ padding: '12px', color: 'var(--text-secondary)' }}>Data/Hora</th>
-                  <th style={{ padding: '12px', color: 'var(--text-secondary)' }}>Status Sessão</th>
-                  <th style={{ padding: '12px', color: 'var(--text-secondary)' }}>Valor (R$)</th>
-                  <th style={{ padding: '12px', color: 'var(--text-secondary)' }}>Pagamento</th>
-                  <th style={{ padding: '12px', color: 'var(--text-secondary)' }}>Ações</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sessions.map(s => {
-                  const isCompleted = s.status === 'completed';
-                  const isCancelled = s.status === 'cancelled' || s.status === 'missed';
-                  const isPaid = s.payment_status === 'paid';
-
-                  let statusColor = 'var(--accent-primary)';
-                  let statusText = 'Agendada';
-                  if (isCompleted) { statusColor = 'var(--success)'; statusText = 'Realizada'; }
-                  else if (isCancelled) {
-                    statusColor = 'var(--error)';
-                    statusText = s.status === 'cancelled' ? 'Cancelada' : 'Falta';
-                  }
-
-                  return (
-                    <tr key={s.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                      <td style={{ padding: '12px', fontWeight: '500' }}>{new Date(s.start_time).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</td>
-                      <td style={{ padding: '12px' }}>
-                        <span style={{
-                          padding: '4px 8px', borderRadius: '6px', fontSize: '12px',
-                          backgroundColor: `${statusColor}1A`, color: statusColor,
-                          fontWeight: '600'
-                        }}>
-                          {statusText}
-                        </span>
-                      </td>
-                      <td style={{ padding: '12px', fontWeight: '600' }}>R$ {(s.payment_value || 0).toFixed(2)}</td>
-                      <td style={{ padding: '12px' }}>
-                        <button
-                          onClick={() => toggleSessionPayment(s.id, s.payment_status)}
-                          style={{
-                            display: 'flex', alignItems: 'center', gap: '6px', padding: '4px 8px', borderRadius: '6px', fontSize: '12px',
-                            backgroundColor: isPaid ? 'rgba(16, 185, 129, 0.1)' : 'rgba(239, 68, 68, 0.1)',
-                            color: isPaid ? 'var(--success)' : 'var(--error)'
-                          }}
-                        >
-                          <DollarSign size={14} />
-                          {isPaid ? 'Pago' : 'Pendente'}
-                        </button>
-                      </td>
-                      <td style={{ padding: '12px' }}>
-                        <button onClick={() => setSelectedSession(s)} className="btn-ghost" style={{ padding: '6px' }}><History size={16} /></button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+              </article>
+            ))}
           </div>
-        </div>
-      )}
 
-      {activeTab === 'data' && (
-        <div className="card glass" style={{ maxWidth: '700px' }}>
-          <h3 style={{ marginBottom: '24px', fontWeight: 'bold' }}>Editar Dados Cadastrais</h3>
-          <form onSubmit={handleUpdatePatient}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '20px' }}>
-              <div>
-                <label style={{ display: 'block', marginBottom: '6px' }}>Nome Completo</label>
-                <input
-                  type="text"
-                  value={editForm.name}
-                  onChange={e => setEditForm({ ...editForm, name: e.target.value })}
-                  style={{ width: '100%' }}
-                  required
-                />
-              </div>
-              <div>
-                <label style={{ display: 'block', marginBottom: '6px' }}>CPF</label>
-                <input
-                  type="text"
-                  value={editForm.cpf}
-                  onChange={e => setEditForm({ ...editForm, cpf: formatCPF(e.target.value) })}
-                  style={{ width: '100%' }}
-                />
-              </div>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '20px' }}>
-              <div>
-                <label style={{ display: 'block', marginBottom: '6px' }}>Telefone</label>
-                <input
-                  type="text"
-                  value={editForm.phone}
-                  onChange={e => setEditForm({ ...editForm, phone: formatPhone(e.target.value) })}
-                  style={{ width: '100%' }}
-                />
-              </div>
-              <div>
-                <label style={{ display: 'block', marginBottom: '6px' }}>E-mail</label>
-                <input
-                  type="email"
-                  value={editForm.email}
-                  onChange={e => setEditForm({ ...editForm, email: e.target.value })}
-                  style={{ width: '100%' }}
-                />
-              </div>
-            </div>
-            <div style={{ marginBottom: '24px' }}>
-              <label style={{ display: 'block', marginBottom: '6px' }}>Endereço Residencial</label>
-              <textarea
-                value={editForm.address}
-                onChange={e => setEditForm({ ...editForm, address: e.target.value })}
-                style={{ width: '100%', minHeight: '80px' }}
-              />
-            </div>
-
-            <h4 style={{ fontSize: '14px', fontWeight: 'bold', margin: '24px 0 16px', color: 'var(--accent-primary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Faturamento e Cobrança</h4>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '32px' }}>
-              <div>
-                <label style={{ display: 'block', marginBottom: '6px' }}>Responsável pelo Pagamento</label>
-                <input
-                  type="text"
-                  value={editForm.payer_name}
-                  onChange={e => setEditForm({ ...editForm, payer_name: e.target.value })}
-                  placeholder="Nome do responsável (ex: Pai/Mãe)"
-                  style={{ width: '100%' }}
-                />
-              </div>
-              <div>
-                <label style={{ display: 'block', marginBottom: '6px' }}>Ciclo de Cobrança</label>
-                <select
-                  value={editForm.billing_cycle}
-                  onChange={e => setEditForm({ ...editForm, billing_cycle: e.target.value })}
-                  style={{ width: '100%' }}
-                >
-                  <option value="per_session">Por Sessão (Acerto Imediato)</option>
-                  <option value="monthly">Mensal (Acerto no Fim do Mês)</option>
-                </select>
-              </div>
-            </div>
-
-            {editForm.billing_cycle === 'monthly' && (
-              <div style={{ marginBottom: '32px' }}>
-                <label style={{ display: 'block', marginBottom: '6px' }}>Dia do Acerto Mensal (1-31)</label>
-                <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
-                  <input
-                    type="number"
-                    min="1"
-                    max="31"
-                    value={editForm.billing_day}
-                    onChange={e => setEditForm({ ...editForm, billing_day: e.target.value })}
-                    placeholder="Ex: 5"
-                    style={{ width: '100px' }}
-                  />
-                  <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-                    O sistema criará automaticamente lembretes recorrentes no calendário para este dia.
-                  </span>
-                </div>
-              </div>
-            )}
-            <button type="submit" className="btn-primary" disabled={isSaving} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Save size={18} /> {isSaving ? 'Salvando...' : 'Salvar Alterações'}
-            </button>
-          </form>
+          <div className="stack">
+            <section className="card sticky rise d2">
+              <p className="t-eyebrow">Anotações rápidas</p>
+              {lastNotes ? (
+                <>
+                  <p className="t-xs" style={{ marginTop: 4, opacity: .85 }}>Da sessão de {new Date(lastNotes.start_time).toLocaleDateString('pt-BR', { day: 'numeric', month: 'long' })}</p>
+                  <p className="pre" style={{ marginTop: 10, lineHeight: 1.6 }}>{lastNotes.notes}</p>
+                </>
+              ) : (
+                <p className="t-sm" style={{ marginTop: 8 }}>As anotações rápidas da última sessão aparecem aqui, para consulta no início da próxima.</p>
+              )}
+            </section>
+            <section className="card rise d3">
+              <div className="card-h"><h2 className="t-h3">Próximas sessões</h2></div>
+              {upcoming.length === 0 ? (
+                <p className="t-sm t-muted">Nenhuma sessão marcada.</p>
+              ) : upcoming.map(s => {
+                const d = new Date(s.start_time);
+                const hol = isHoliday(localDateKey(d));
+                const today = d.toDateString() === new Date().toDateString();
+                return (
+                  <div className="up" key={s.id}>
+                    <span className={`chip ${hol ? 'hol' : 's-scheduled'}`}>{hol ? 'Feriado' : today ? 'Hoje' : 'Agendada'}</span>
+                    <button type="button" className="grow num" style={{ textAlign: 'left' }} onClick={() => setSelectedSession(s)}>
+                      {d.toLocaleDateString('pt-BR', { weekday: 'short', day: 'numeric', month: 'short' })} · {d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                    </button>
+                  </div>
+                );
+              })}
+            </section>
+          </div>
         </div>
       )}
 
       {activeTab === 'anamnesis' && (
-        <div className="card glass">
-          <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
-            <h3 style={{ fontWeight: 'bold' }}>Anamnese Psicológica</h3>
-            <button onClick={handleUpdatePatient} className="btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Save size={18} /> Salvar Anamnese
-            </button>
-          </header>
-          <textarea
-            value={anamnesis}
-            onChange={(e) => setAnamnesis(e.target.value)}
-            placeholder="História de vida, queixa principal, antecedentes familiares..."
-            style={{ width: '100%', minHeight: '300px', lineHeight: '1.6', marginBottom: '24px' }}
-          />
-
-          <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '24px' }}>
-            <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <div>
-                <h4 style={{ fontWeight: 'bold', fontSize: '15px' }}>Anexos da Anamnese</h4>
-                <p style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Testes, desenhos, fotos ou relatórios iniciais específicos do paciente.</p>
-              </div>
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <button onClick={() => handleOpenMobileUpload('anamnesis')} className="btn-ghost" style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', border: '1px solid var(--border-color)', color: 'var(--accent-primary)' }}>
-                  <Smartphone size={14} /> Receber do Celular
-                </button>
-                <button onClick={() => handleFileUpload('anamnesis')} className="btn-ghost" style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', border: '1px solid var(--border-color)' }}>
-                  <Upload size={14} /> Anexar Arquivo
-                </button>
-              </div>
-            </header>
-
+        <div className="split" role="tabpanel">
+          <section className="card composer rise">
+            <div className="row between wrap">
+              <h2 className="t-h2">Anamnese psicológica</h2>
+              <button type="button" className="btn-primary" onClick={handleUpdatePatient} disabled={isSaving}><Save size={18} /> Salvar anamnese</button>
+            </div>
+            <label className="sr" htmlFor="anamnesis">Anamnese</label>
+            <textarea id="anamnesis" value={anamnesis} onChange={e => setAnamnesis(e.target.value)} placeholder="História de vida, queixa principal, antecedentes familiares…" style={{ minHeight: 420, fontSize: 15.5, lineHeight: 1.7 }} />
+          </section>
+          <section className="card rise d2">
+            <div className="card-h"><h2 className="t-h3">Anexos da anamnese</h2></div>
+            <p className="t-sm t-muted" style={{ marginBottom: 12 }}>Testes, desenhos, fotos ou relatórios iniciais específicos do paciente.</p>
+            <div className="row gap-8 wrap" style={{ marginBottom: 14 }}>
+              <button type="button" className="btn-ghost btn-sm" onClick={() => handleOpenMobileUpload('anamnesis')}><Smartphone size={16} /> Do celular</button>
+              <button type="button" className="btn-ghost btn-sm" onClick={() => handleFileUpload('anamnesis')}><Upload size={16} /> Anexar arquivo</button>
+            </div>
             {anamnesisDocs.length > 0 ? (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '16px' }}>
-                {anamnesisDocs.map(doc => (
-                  <div
-                    key={doc.id}
-                    onClick={() => handleFileOpen(doc.path)}
-                    className="card"
-                    style={{
-                      padding: '12px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '12px',
-                      backgroundColor: 'var(--bg-secondary)',
-                      border: '1px solid var(--border-color)',
-                      cursor: 'pointer',
-                      transition: 'background-color 0.2s',
-                      position: 'relative'
-                    }}
-                    onMouseEnter={(e) => e.currentTarget.style.backgroundColor = 'rgba(14, 165, 233, 0.05)'}
-                    onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'var(--bg-secondary)'}
-                  >
-                    <div style={{ width: '40px', height: '40px', borderRadius: '8px', backgroundColor: 'rgba(14, 165, 233, 0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent-primary)', flexShrink: 0 }}>
-                      <File size={20} />
-                    </div>
-                    <div style={{ overflow: 'hidden', flex: 1 }}>
-                      <p style={{ fontSize: '12px', fontWeight: '600', marginBottom: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{doc.name}</p>
-                    </div>
-                    <button
-                      onClick={(e) => { e.stopPropagation(); handleFileDelete(doc.id, doc.name); }}
-                      style={{
-                        padding: '6px',
-                        color: 'var(--error)',
-                        background: 'none',
-                        border: 'none',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center'
-                      }}
-                      title="Excluir"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                ))}
-              </div>
+              <div className="col gap-8">{anamnesisDocs.map(fileCard)}</div>
             ) : (
-              <p style={{ fontSize: '13px', color: 'var(--text-secondary)', fontStyle: 'italic' }}>Nenhum arquivo anexado à anamnese ainda.</p>
+              <p className="t-sm t-muted">Nenhum arquivo anexado à anamnese ainda.</p>
             )}
+          </section>
+        </div>
+      )}
+
+      {activeTab === 'sessions' && (
+        <div role="tabpanel" className="rise">
+          <div className="row wrap gap-8" style={{ marginBottom: 14 }}>
+            <span className="chip s-completed">{plural(stats.done, 'realizada', 'realizadas')}</span>
+            <span className="chip s-missed">{plural(stats.missed, 'falta', 'faltas')}</span>
+            <span className="chip s-scheduled">{plural(sessions.filter(s => statusKey(s.status) === 'scheduled').length, 'agendada', 'agendadas')}</span>
           </div>
+          {sessions.length === 0 ? (
+            <div className="card empty"><p>Nenhuma sessão registrada ainda.</p></div>
+          ) : (
+            <div className="tbl-wrap">
+              <table className="tbl">
+                <thead><tr><th>Data e hora</th><th>Sessão</th><th>Pagamento</th><th className="r">Valor</th><th className="r">Ações</th></tr></thead>
+                <tbody>
+                  {sessions.map(s => {
+                    const st = statusKey(s.status);
+                    const pg = paymentKey(s.payment_status);
+                    return (
+                      <tr key={s.id}>
+                        <td className="num strong">{new Date(s.start_time).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</td>
+                        <td><span className={`chip s-${st}`}>{STATUS_LABEL[st]}</span></td>
+                        <td>
+                          <button type="button" className={`chip p-${pg}`} style={{ cursor: 'pointer' }} onClick={() => toggleSessionPayment(s.id, s.payment_status)} title="Alternar pago/pendente">
+                            {PAYMENT_LABEL[pg]}
+                          </button>
+                        </td>
+                        <td className="r num">{brl(s.payment_value)}</td>
+                        <td className="r">
+                          <div className="row gap-4" style={{ justifyContent: 'flex-end' }}>
+                            <button type="button" className="btn-quiet btn-sm" onClick={() => setSelectedSession(s)}>Editar</button>
+                            {onOpenSession && <button type="button" className="btn-quiet btn-sm" onClick={() => onOpenSession(s.id)}>Evolução</button>}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
       {activeTab === 'docs' && (
-        <div
-          className={`card glass ${isDragging ? 'dragging' : ''}`}
-          onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
-          onDragLeave={() => setIsDragging(false)}
-          onDrop={handleDrop}
-          style={{
-            border: isDragging ? '2px dashed var(--accent-primary)' : '1px solid var(--border-color)',
-            transition: 'all 0.2s ease'
-          }}
-        >
-          <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '32px' }}>
-            <div>
-              <h3 style={{ fontWeight: 'bold' }}>Documentos e Anexos</h3>
-              <p style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>Contratos, exames e avaliações externas.</p>
+        <div role="tabpanel" className="rise">
+          <div
+            className={`drop ${isDragging ? 'dragging' : ''}`}
+            onDragOver={e => { e.preventDefault(); setIsDragging(true); }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={handleDrop}
+          >
+            <Upload size={34} />
+            <b style={{ color: 'var(--ink)' }}>Contratos, exames e avaliações externas</b>
+            <span className="t-sm">Use os botões abaixo para anexar com segurança.</span>
+            <div className="row gap-8 wrap" style={{ justifyContent: 'center', marginTop: 6 }}>
+              <button type="button" className="btn-ghost" onClick={() => handleOpenMobileUpload('general')}><Smartphone size={18} /> Receber do celular</button>
+              <button type="button" className="btn-primary" onClick={() => handleFileUpload('general')}><Upload size={18} /> Anexar documento</button>
             </div>
-            <div style={{ display: 'flex', gap: '12px' }}>
-              <button onClick={() => handleOpenMobileUpload('general')} className="btn-ghost" style={{ display: 'flex', alignItems: 'center', gap: '8px', border: '1px solid var(--border-color)' }}>
-                <Smartphone size={18} /> Receber do Celular
-              </button>
-              <button onClick={() => handleFileUpload('general')} className="btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Upload size={18} /> Anexar Documento
-              </button>
-            </div>
-          </header>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '20px' }}>
-            {generalDocs.map(doc => (
-              <div
-                key={doc.id}
-                onClick={() => handleFileOpen(doc.path)}
-                className="card"
-                style={{
-                  padding: '16px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '12px',
-                  alignItems: 'center',
-                  textAlign: 'center',
-                  backgroundColor: 'var(--bg-secondary)',
-                  border: '1px solid var(--border-color)',
-                  cursor: 'pointer',
-                  transition: 'all 0.2s',
-                  position: 'relative'
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.backgroundColor = 'rgba(14, 165, 233, 0.05)';
-                  e.currentTarget.style.borderColor = 'var(--accent-primary)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.backgroundColor = 'var(--bg-secondary)';
-                  e.currentTarget.style.borderColor = 'var(--border-color)';
-                }}
-              >
-                <button
-                  onClick={(e) => { e.stopPropagation(); handleFileDelete(doc.id, doc.name); }}
-                  style={{
-                    position: 'absolute',
-                    top: '8px',
-                    right: '8px',
-                    padding: '6px',
-                    borderRadius: '50%',
-                    backgroundColor: 'rgba(239, 68, 68, 0.1)',
-                    color: 'var(--error)',
-                    border: 'none',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    zIndex: 2
-                  }}
-                  title="Excluir"
-                >
-                  <Trash2 size={14} />
-                </button>
-                <div style={{ width: '50px', height: '50px', borderRadius: '12px', backgroundColor: 'rgba(14, 165, 233, 0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent-primary)' }}>
-                  <File size={24} />
-                </div>
-                <div style={{ flex: 1, width: '100%' }}>
-                  <p style={{ fontSize: '13px', fontWeight: '600', marginBottom: '4px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', width: '100%' }}>{doc.name}</p>
-                  <p style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{new Date(doc.created_at).toLocaleDateString()}</p>
-                </div>
-              </div>
-            ))}
           </div>
+          {generalDocs.length > 0 ? (
+            <div className="files">{generalDocs.map(fileCard)}</div>
+          ) : (
+            <p className="t-sm t-muted" style={{ marginTop: 16, textAlign: 'center' }}>Nenhum documento anexado ainda.</p>
+          )}
         </div>
       )}
 
-      {showAddModal && (
-        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1200, padding: '20px' }}>
-          <div className="card glass" style={{ width: '100%', maxWidth: '450px' }}>
-            <h2 style={{ marginBottom: '24px' }}>Novo Agendamento</h2>
-            <form onSubmit={handleAddSessionFromDetail}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '16px' }}>
-                <div>
-                  <label style={{ display: 'block', marginBottom: '6px', fontWeight: '500' }}>
-                    <CalendarIcon size={16} color="#38bdf8" strokeWidth={2.5} style={{ stroke: '#38bdf8', marginRight: '8px', verticalAlign: 'middle' }} /> Data
-                  </label>
-                  <input type="date" value={newSession.date} onChange={e => setNewSession({ ...newSession, date: e.target.value })} style={{ width: '100%' }} required />
-                </div>
-                <div>
-                  <label style={{ display: 'block', marginBottom: '6px', fontWeight: '500' }}>
-                    <Clock size={16} color="#38bdf8" strokeWidth={2.5} style={{ stroke: '#38bdf8', marginRight: '8px', verticalAlign: 'middle' }} /> Hora
-                  </label>
-                  <input type="time" value={newSession.time} onChange={e => setNewSession({ ...newSession, time: e.target.value })} style={{ width: '100%' }} required />
+      {activeTab === 'data' && (
+        <form className="card rise" role="tabpanel" style={{ maxWidth: 880 }} onSubmit={handleUpdatePatient}>
+          <div className="form-grid">
+            <p className="form-sec full">Dados cadastrais</p>
+            <div className="field full">
+              <label className="lbl" htmlFor="d-name">Nome completo</label>
+              <input id="d-name" type="text" value={editForm.name} onChange={e => setEditForm({ ...editForm, name: e.target.value })} required />
+            </div>
+            <div className="field">
+              <label className="lbl" htmlFor="d-cpf">CPF</label>
+              <input id="d-cpf" type="text" className="num" value={editForm.cpf} onChange={e => setEditForm({ ...editForm, cpf: formatCPF(e.target.value) })} />
+            </div>
+            <div className="field">
+              <label className="lbl" htmlFor="d-phone">Telefone</label>
+              <input id="d-phone" type="text" className="num" value={editForm.phone} onChange={e => setEditForm({ ...editForm, phone: formatPhone(e.target.value) })} />
+            </div>
+            <div className="field full">
+              <label className="lbl" htmlFor="d-email">E-mail</label>
+              <input id="d-email" type="email" value={editForm.email} onChange={e => setEditForm({ ...editForm, email: e.target.value })} />
+            </div>
+            <div className="field full">
+              <label className="lbl" htmlFor="d-addr">Endereço residencial</label>
+              <textarea id="d-addr" value={editForm.address} onChange={e => setEditForm({ ...editForm, address: e.target.value })} style={{ minHeight: 80 }} />
+            </div>
+            <p className="form-sec full">Faturamento e cobrança</p>
+            <div className="field">
+              <span className="lbl">Ciclo de cobrança</span>
+              <div className="seg full" role="group" aria-label="Ciclo de cobrança">
+                <button type="button" aria-pressed={editForm.billing_cycle === 'per_session'} onClick={() => setEditForm({ ...editForm, billing_cycle: 'per_session' })}>Por sessão</button>
+                <button type="button" aria-pressed={editForm.billing_cycle === 'monthly'} onClick={() => setEditForm({ ...editForm, billing_cycle: 'monthly' })}>Mensal</button>
+              </div>
+            </div>
+            <div className="field">
+              <label className="lbl" htmlFor="d-payer">Responsável pelo pagamento</label>
+              <input id="d-payer" type="text" value={editForm.payer_name} onChange={e => setEditForm({ ...editForm, payer_name: e.target.value })} placeholder="Nome do responsável (ex: mãe, pai)" />
+            </div>
+            {editForm.billing_cycle === 'monthly' && (
+              <div className="field full pop-in">
+                <label className="lbl" htmlFor="d-day">Dia do acerto mensal (1–31)</label>
+                <div className="row wrap">
+                  <input id="d-day" type="number" min={1} max={31} value={editForm.billing_day} onChange={e => setEditForm({ ...editForm, billing_day: e.target.value })} placeholder="Ex: 5" style={{ width: 120 }} />
+                  <span className="t-sm t-muted" style={{ flex: '1 1 240px' }}>O sistema cria lembretes recorrentes na agenda para este dia.</span>
                 </div>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '24px' }}>
-                <div>
-                  <label style={{ display: 'block', marginBottom: '6px', fontWeight: '500' }}>
-                    <Repeat size={16} color="#38bdf8" strokeWidth={2.5} style={{ stroke: '#38bdf8', marginRight: '8px', verticalAlign: 'middle' }} /> Recorrência
-                  </label>
-                  <select value={newSession.recurrence} onChange={e => setNewSession({ ...newSession, recurrence: e.target.value })} style={{ width: '100%' }}>
-                    <option value="none">Nenhuma</option>
-                    <option value="weekly">Semanal</option>
-                    <option value="biweekly">Quinzenal</option>
-                    <option value="monthly">Mensal</option>
-                  </select>
-                </div>
-                <div>
-                  <label style={{ display: 'block', marginBottom: '6px', fontWeight: '500' }}>Valor (R$)</label>
-                  <input type="text" value={newSession.payment_value} onChange={e => setNewSession({ ...newSession, payment_value: e.target.value })} style={{ width: '100%' }} placeholder={patient.session_value.toString()} />
-                </div>
-              </div>
-              <div style={{ marginBottom: '24px' }}>
-                <label style={{ display: 'block', marginBottom: '6px', fontWeight: '500' }}>Observações Rápidas</label>
-                <textarea
-                  value={newSession.notes}
-                  onChange={e => setNewSession({ ...newSession, notes: e.target.value })}
-                  placeholder="Ex: Primeira consulta, demanda específica..."
-                  style={{ width: '100%', minHeight: '80px' }}
-                />
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px' }}>
-                <button type="button" onClick={() => setShowAddModal(false)} className="btn-ghost">Cancelar</button>
-                <button type="submit" className="btn-primary">Criar Agendamento</button>
-              </div>
-            </form>
+            )}
           </div>
-        </div>
+          <div className="row" style={{ justifyContent: 'flex-end', marginTop: 20 }}>
+            <button type="submit" className="btn-primary" disabled={isSaving}><Save size={18} /> {isSaving ? 'Salvando…' : 'Salvar alterações'}</button>
+          </div>
+        </form>
+      )}
+
+      {showMobileUpload && (
+        <Dialog labelledBy="qr-h" onClose={() => setShowMobileUpload(false)}>
+          <div className="row between" style={{ alignItems: 'flex-start' }}>
+            <div>
+              <h2 className="t-h2" id="qr-h">Receber do celular</h2>
+              <p className="t-sm t-muted">Aponte a câmera do celular para o código e envie arquivos direto para o prontuário.</p>
+            </div>
+            <CloseButton onClick={() => setShowMobileUpload(false)} />
+          </div>
+          <div className="qr-box pop-in">
+            {lanInfo?.qrCode ? <img src={lanInfo.qrCode} alt="QR code para envio de arquivos pelo celular" /> : <div style={{ width: 200, height: 200, display: 'grid', placeItems: 'center' }} className="t-muted">Gerando…</div>}
+          </div>
+          {lanInfo?.url && <p className="t-xs t-muted num" style={{ textAlign: 'center', wordBreak: 'break-all' }}>{lanInfo.url}</p>}
+          <p className="tip brand"><Smartphone size={16} />O celular precisa estar na mesma rede Wi-Fi que este computador.</p>
+          <button type="button" className="btn-primary" onClick={() => setShowMobileUpload(false)}>Concluir</button>
+        </Dialog>
+      )}
+
+      {fileToDelete && (
+        <Dialog alert labelledBy="fd-h" onClose={() => setFileToDelete(null)}>
+          <h2 className="t-h2" id="fd-h">Excluir arquivo?</h2>
+          <p className="t-muted">“{fileToDelete.name}” será removido dos documentos deste paciente.</p>
+          <div className="row gap-8" style={{ justifyContent: 'flex-end' }}>
+            <button type="button" className="btn-quiet" onClick={() => setFileToDelete(null)}>Cancelar</button>
+            <button type="button" className="btn-danger" onClick={handleFileDelete}>Excluir</button>
+          </div>
+        </Dialog>
+      )}
+
+      {showAddModal && (
+        <Drawer
+          id="ns-h"
+          eyebrow={patient.name}
+          title="Novo agendamento"
+          onClose={() => setShowAddModal(false)}
+          onSubmit={handleAddSessionFromDetail}
+          footer={
+            <>
+              <button type="button" className="btn-quiet" onClick={() => setShowAddModal(false)}>Cancelar</button>
+              <button type="submit" className="btn-primary" disabled={isSaving}>Criar agendamento</button>
+            </>
+          }
+        >
+          <div className="form-grid">
+            <div className="field">
+              <label className="lbl" htmlFor="ns-date">Data</label>
+              <input id="ns-date" type="date" value={newSession.date} onChange={e => setNewSession({ ...newSession, date: e.target.value })} required />
+            </div>
+            <div className="field">
+              <label className="lbl" htmlFor="ns-time">Horário</label>
+              <input id="ns-time" type="time" value={newSession.time} onChange={e => setNewSession({ ...newSession, time: e.target.value })} required />
+            </div>
+            <div className="field full">
+              <label className="lbl" htmlFor="ns-value">Valor (R$)</label>
+              <input id="ns-value" type="text" inputMode="decimal" className="num" value={newSession.payment_value} onChange={e => setNewSession({ ...newSession, payment_value: e.target.value })} placeholder={moneyInput(patient.session_value)} />
+            </div>
+          </div>
+          {isHoliday(newSession.date) && (
+            <p className="tip pop-in">Atenção: esta data é feriado ({isHoliday(newSession.date)?.name}).</p>
+          )}
+          <div className="field">
+            <span className="lbl"><Repeat size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />Recorrência</span>
+            <div className="choices">
+              {Object.entries(RECURRENCE_LABEL).map(([key, label]) => (
+                <button key={key} type="button" className="choice" aria-pressed={newSession.recurrence === key} onClick={() => setNewSession({ ...newSession, recurrence: key })}>{label}</button>
+              ))}
+            </div>
+          </div>
+          <div className="field">
+            <label className="lbl" htmlFor="ns-notes">Observações rápidas</label>
+            <textarea id="ns-notes" value={newSession.notes} onChange={e => setNewSession({ ...newSession, notes: e.target.value })} placeholder="Ex: primeira consulta, demanda específica…" style={{ minHeight: 84 }} />
+          </div>
+        </Drawer>
       )}
 
       {selectedSession && (
         <SessionDialog
-          session={selectedSession}
+          session={{ ...selectedSession, patient_name: selectedSession.patient_name || patient.name }}
           onClose={() => setSelectedSession(null)}
           onUpdate={fetchData}
+          onOpenDetail={onOpenSession}
         />
       )}
+      {toast}
     </div>
   );
 };
