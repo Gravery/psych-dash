@@ -8,7 +8,7 @@ import Avatar from '../ui/Avatar';
 import { Dialog, Drawer, CloseButton } from '../ui/Overlay';
 import { useToast } from '../ui/Toast';
 import { useHolidays } from '../../hooks/useHolidays';
-import { brl, localDateKey, parseMoney, plural, PAYMENT_LABEL, paymentKey, RECURRENCE_LABEL, STATUS_LABEL, statusKey } from '../../utils/format';
+import { brl, localDateKey, moneyInput, parseMoney, plural, PAYMENT_LABEL, paymentKey, RECURRENCE_LABEL, STATUS_LABEL, statusKey } from '../../utils/format';
 import './patients.css';
 
 interface Document {
@@ -770,7 +770,7 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack, onOpenSession
             </div>
             <div className="field full">
               <label className="lbl" htmlFor="ns-value">Valor (R$)</label>
-              <input id="ns-value" type="text" inputMode="decimal" className="num" value={newSession.payment_value} onChange={e => setNewSession({ ...newSession, payment_value: e.target.value })} placeholder={patient.session_value.toFixed(2).replace('.', ',')} />
+              <input id="ns-value" type="text" inputMode="decimal" className="num" value={newSession.payment_value} onChange={e => setNewSession({ ...newSession, payment_value: e.target.value })} placeholder={moneyInput(patient.session_value)} />
             </div>
           </div>
           {isHoliday(newSession.date) && (
