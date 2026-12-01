@@ -15,6 +15,7 @@ const Logo: React.FC<LogoProps> = ({ variant = 'tile', size = 40, className = ''
     viewBox="0 0 40 40"
     width={size}
     height={size}
+    style={{ width: size, height: size }}
     role={title ? 'img' : undefined}
     aria-label={title}
     aria-hidden={title ? undefined : true}

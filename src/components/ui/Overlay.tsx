@@ -1,5 +1,10 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+
+// Camadas são renderizadas no <body>: elementos fixos dentro de uma página
+// animada (transform) ficariam presos à área de conteúdo.
+const toBody = (node: React.ReactNode) => createPortal(node, document.body);
 
 const useEscape = (onClose?: () => void) => {
   useEffect(() => {
@@ -30,7 +35,7 @@ interface DialogProps {
 /** Diálogo central; no celular vira folha deslizante. */
 export const Dialog: React.FC<DialogProps> = ({ onClose, labelledBy, alert, wide, className = '', children }) => {
   useEscape(onClose);
-  return (
+  return toBody(
     <div className="scrim center">
       <div
         className={`dialog ${wide ? 'wide' : ''} ${className}`}
@@ -70,7 +75,7 @@ export const Drawer: React.FC<DrawerProps> = ({ onClose, eyebrow, title, id, foo
       {footer && <div className="drawer-f">{footer}</div>}
     </>
   );
-  return (
+  return toBody(
     <div className="scrim">
       {onSubmit ? (
         <form className="drawer" role="dialog" aria-modal="true" aria-labelledby={id} onSubmit={onSubmit}>

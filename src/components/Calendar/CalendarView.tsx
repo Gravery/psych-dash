@@ -574,9 +574,11 @@ const CalendarView: React.FC<CalendarViewProps> = ({ intent, onIntentHandled, on
                   <Avatar name={b.patient_name} size="sm" />
                   <span className="grow">
                     <span className="strong ellipsis" style={{ display: 'block' }}>{b.patient_name}</span>
-                    <span className="t-xs t-muted">{brl(b.amount)} · lembrete de cobrança</span>
+                    <span className="dp-meta">
+                      <span className={`chip ${b.status === 'paid' ? 'p-paid' : 'p-pending'}`}>{b.status === 'paid' ? 'Pago' : 'Pendente'}</span>
+                      <span className="t-xs t-muted num">{brl(b.amount)}</span>
+                    </span>
                   </span>
-                  <span className={`chip ${b.status === 'paid' ? 'p-paid' : 'p-pending'}`}>{b.status === 'paid' ? 'Pago' : 'Pendente'}</span>
                 </button>
               ))}
               {selItems.sessions.map(s => {
@@ -588,9 +590,11 @@ const CalendarView: React.FC<CalendarViewProps> = ({ intent, onIntentHandled, on
                     <Avatar name={s.patient_name} size="sm" />
                     <span className="grow">
                       <span className="strong ellipsis" style={{ display: 'block' }}>{s.patient_name}</span>
-                      <span className="t-xs t-muted">{brl(s.payment_value)}</span>
+                      <span className="dp-meta">
+                        <span className={`chip s-${st}`}>{STATUS_LABEL[st]}</span>
+                        <span className="t-xs t-muted num">{brl(s.payment_value)}</span>
+                      </span>
                     </span>
-                    <span className={`chip s-${st}`}>{STATUS_LABEL[st]}</span>
                     <span className={`coin ${paid ? 'paid' : 'pending'}`} aria-label={paid ? 'Pago' : 'Pendente'}>$</span>
                   </button>
                 );

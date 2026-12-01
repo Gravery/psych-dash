@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, AlertTriangle } from 'lucide-react';
 
 interface ToastState {
@@ -18,10 +19,11 @@ export const useToast = () => {
   const showToast = useCallback((message: string, opts: { type?: 'success' | 'error'; onUndo?: () => void } = {}) => {
     if (timer.current) clearTimeout(timer.current);
     setToast({ id: Date.now(), message, type: opts.type || 'success', onUndo: opts.onUndo });
-    timer.current = setTimeout(() => setToast(null), opts.onUndo ? 5000 : 3400);
+    timer.current = setTimeout(() => setToast(null), opts.onUndo ? 7000 : 3400);
   }, []);
 
-  const node = toast ? (
+  // Renderizado no <body>: animações de página não podem "prender" o aviso fixo.
+  const node = toast ? createPortal(
     <div key={toast.id} className={`toast ${toast.type === 'error' ? 'error' : ''}`} role="status" aria-live="polite">
       {toast.type === 'error' ? <AlertTriangle size={18} /> : <Check size={18} />}
       <span>{toast.message}</span>
@@ -36,7 +38,8 @@ export const useToast = () => {
           Desfazer
         </button>
       )}
-    </div>
+    </div>,
+    document.body
   ) : null;
 
   return { toast: node, showToast };

@@ -16,6 +16,7 @@ import { initDB, querySQL } from './db/db';
 import { isAuthenticated } from './utils/auth';
 import { useNotifications } from './hooks/useNotifications';
 import { applyAccent, applyTheme, watchSystemTheme } from './utils/theme';
+import { invalidateCalendarCache } from './utils/calendarCache';
 
 /** Abas que pertencem a uma seção do menu. */
 const NAV_OF: Record<string, string> = {
@@ -60,6 +61,13 @@ const App: React.FC = () => {
       console.error('DB Init Error:', err);
     });
   }, [isLoggedIn]);
+
+  // Qualquer gravação feita fora da Agenda (Início, sessão, paciente) torna o cache dela velho.
+  useEffect(() => {
+    const onDataChanged = () => invalidateCalendarCache();
+    window.addEventListener('data-changed', onDataChanged);
+    return () => window.removeEventListener('data-changed', onDataChanged);
+  }, []);
 
   useEffect(() => {
     const onConfig = async () => {

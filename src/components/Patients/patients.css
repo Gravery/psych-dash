@@ -4,7 +4,7 @@
 .pcard { position: relative; display: flex; flex-direction: column; gap: 14px; }
 .pcard:hover { transform: translateY(-3px); box-shadow: var(--shadow-2); }
 .pcard.inactive { opacity: .72; }
-.pcard.fresh { animation: pop .55s var(--spring) both, flash 1.2s var(--ease) .4s; }
+.pcard.fresh { animation: pop .55s var(--spring) backwards, flash 1.2s var(--ease) .4s; }
 .pc-top { display: flex; gap: 12px; align-items: flex-start; }
 .pc-name { font-family: var(--display); font-weight: 650; font-size: 17.5px; letter-spacing: -.02em; line-height: 1.2; text-align: left; color: var(--ink); }
 .pc-name::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }

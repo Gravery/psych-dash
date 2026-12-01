@@ -5,7 +5,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import Avatar from '../ui/Avatar';
 import { useToast } from '../ui/Toast';
-import { METHOD_LABEL, PAYMENT_LABEL, STATUS_LABEL, brl, paymentKey, statusKey } from '../../utils/format';
+import { METHOD_LABEL, PAYMENT_LABEL, STATUS_LABEL, brl, paymentKey, plural, statusKey } from '../../utils/format';
 import './reports.css';
 
 const months = [
@@ -205,7 +205,7 @@ const FinancialReport: React.FC = () => {
         <div className="card rkpi rise d2">
           <p className="t-eyebrow">Total esperado</p>
           <p className="t-kpi">{brl(summary.total, false)}</p>
-          <p className="t-sm t-muted">{attendance.done + attendance.missed} sessões cobráveis</p>
+          <p className="t-sm t-muted">{plural(reportData.filter(s => s.status !== 'cancelled').length, 'sessão no mês', 'sessões no mês')}</p>
         </div>
         <div className="card rkpi rise d3">
           <p className="t-eyebrow">Total recebido</p>
@@ -221,7 +221,7 @@ const FinancialReport: React.FC = () => {
         <div className="card rkpi rise d5">
           <p className="t-eyebrow">Comparecimento</p>
           <p className="t-kpi">{attendance.pct === null ? '—' : `${attendance.pct}%`}</p>
-          <p className="t-sm t-muted">{attendance.done} realizadas · {attendance.missed} faltas · {attendance.cancelled} canceladas</p>
+          <p className="t-sm t-muted">{plural(attendance.done, 'realizada', 'realizadas')} · {plural(attendance.missed, 'falta', 'faltas')} · {plural(attendance.cancelled, 'cancelada', 'canceladas')}</p>
         </div>
       </section>
 

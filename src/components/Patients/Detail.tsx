@@ -8,7 +8,7 @@ import Avatar from '../ui/Avatar';
 import { Dialog, Drawer, CloseButton } from '../ui/Overlay';
 import { useToast } from '../ui/Toast';
 import { useHolidays } from '../../hooks/useHolidays';
-import { brl, localDateKey, parseMoney, PAYMENT_LABEL, paymentKey, RECURRENCE_LABEL, STATUS_LABEL, statusKey } from '../../utils/format';
+import { brl, localDateKey, parseMoney, plural, PAYMENT_LABEL, paymentKey, RECURRENCE_LABEL, STATUS_LABEL, statusKey } from '../../utils/format';
 import './patients.css';
 
 interface Document {
@@ -243,6 +243,7 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack, onOpenSession
       await (window as any).electronAPI?.syncBillingReminders?.({ patientId: id });
 
       await fetchData();
+      window.dispatchEvent(new Event('data-changed'));
       showToast(activeTab === 'anamnesis' ? 'Anamnese salva' : 'Dados atualizados com sucesso');
     } catch (err) {
       console.error('Error updating patient:', err);
@@ -599,9 +600,9 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack, onOpenSession
       {activeTab === 'sessions' && (
         <div role="tabpanel" className="rise">
           <div className="row wrap gap-8" style={{ marginBottom: 14 }}>
-            <span className="chip s-completed">{stats.done} realizadas</span>
-            <span className="chip s-missed">{stats.missed} faltas</span>
-            <span className="chip s-scheduled">{sessions.filter(s => statusKey(s.status) === 'scheduled').length} agendadas</span>
+            <span className="chip s-completed">{plural(stats.done, 'realizada', 'realizadas')}</span>
+            <span className="chip s-missed">{plural(stats.missed, 'falta', 'faltas')}</span>
+            <span className="chip s-scheduled">{plural(sessions.filter(s => statusKey(s.status) === 'scheduled').length, 'agendada', 'agendadas')}</span>
           </div>
           {sessions.length === 0 ? (
             <div className="card empty"><p>Nenhuma sessão registrada ainda.</p></div>

@@ -1,5 +1,8 @@
 // Formatação e rótulos compartilhados pela interface.
 
+/** "1 sessão", "2 sessões". */
+export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
 export const brl = (value: number | null | undefined, cents = true) =>
   'R$ ' +
   Number(value || 0).toLocaleString(

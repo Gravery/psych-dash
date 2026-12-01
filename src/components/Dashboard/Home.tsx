@@ -5,7 +5,7 @@ import { useHolidays } from '../../hooks/useHolidays';
 import Logo from '../ui/Logo';
 import Avatar from '../ui/Avatar';
 import { useToast } from '../ui/Toast';
-import { brl, firstName, greeting, longDate, localDateKey, STATUS_LABEL, statusKey, timeOf, HOLIDAY_LABEL } from '../../utils/format';
+import { brl, firstName, greeting, longDate, localDateKey, plural, STATUS_LABEL, statusKey, timeOf, HOLIDAY_LABEL } from '../../utils/format';
 import './home.css';
 
 interface DashboardProps {
@@ -262,7 +262,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onSelectPatient, onSe
             </div>
           </div>
           <p className="kpi-foot">
-            {sorted.filter(s => s.status === 'completed').length} realizadas · {sorted.filter(s => s.status === 'missed').length} faltas
+            {plural(sorted.filter(s => s.status === 'completed').length, 'realizada', 'realizadas')} · {plural(sorted.filter(s => s.status === 'missed').length, 'falta', 'faltas')}
           </p>
         </button>
 
