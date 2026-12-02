@@ -5,6 +5,8 @@ const fs = require('fs');
 const os = require('os');
 const QRCode = require('qrcode');
 const crypto = require('crypto');
+const { migrate, getSchemaVersion, validateDatabaseFile } = require('./schema.cjs');
+const sync = require('./sync.cjs');
 const { startLocalServer, createUploadLink, sanitizeFileName, PORT: SERVER_PORT } = require('./localServer.cjs');
 
 let db;
@@ -19,128 +21,16 @@ function initDatabase() {
   db.pragma('journal_mode = WAL');
   db.pragma('synchronous = NORMAL');
 
-  // Adicionando colunas novas ao pacientes se não existirem
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS patients (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        phone TEXT,
-        email TEXT,
-        session_value REAL,
-        status TEXT DEFAULT 'active',
-        cpf TEXT,
-        birth_date TEXT,
-        address TEXT,
-        deleted_at DATETIME,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    );
-    CREATE TABLE IF NOT EXISTS sessions (
-        id TEXT PRIMARY KEY,
-        patient_id TEXT,
-        start_time DATETIME,
-        end_time DATETIME,
-        status TEXT DEFAULT 'scheduled',
-        payment_status TEXT DEFAULT 'pending',
-        payment_value REAL,
-        payment_method TEXT,
-        notes TEXT,
-        confirmed BOOLEAN DEFAULT 0,
-        recurring_id TEXT,
-        deleted_at DATETIME,
-        FOREIGN KEY(patient_id) REFERENCES patients(id)
-    );
-    CREATE TABLE IF NOT EXISTS config (
-        key TEXT PRIMARY KEY,
-        value TEXT
-    );
-    CREATE TABLE IF NOT EXISTS medical_records (
-        id TEXT PRIMARY KEY,
-        patient_id TEXT,
-        content TEXT,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        deleted_at DATETIME,
-        FOREIGN KEY(patient_id) REFERENCES patients(id)
-    );
-    CREATE TABLE IF NOT EXISTS documents (
-        id TEXT PRIMARY KEY,
-        patient_id TEXT,
-        name TEXT,
-        path TEXT,
-        category TEXT DEFAULT 'general',
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        deleted_at DATETIME,
-        FOREIGN KEY(patient_id) REFERENCES patients(id)
-    );
-    CREATE TABLE IF NOT EXISTS billing_reminders (
-        id TEXT PRIMARY KEY,
-        patient_id TEXT NOT NULL,
-        due_date TEXT NOT NULL,
-        amount REAL DEFAULT 0,
-        status TEXT DEFAULT 'pending',
-        payment_method TEXT,
-        notes TEXT,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        paid_at DATETIME,
-        deleted_at DATETIME,
-        FOREIGN KEY(patient_id) REFERENCES patients(id)
-    );
-    CREATE TABLE IF NOT EXISTS custom_holidays (
-        id TEXT PRIMARY KEY,
-        date TEXT NOT NULL,
-        name TEXT NOT NULL,
-        type TEXT DEFAULT 'municipal',
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    );
-  `);
+  // Migração segura (transação + cópia antes de alterar); ver electron/schema.cjs
+  const backupDir = path.join(userDataPath, 'backups');
+  if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  migrate(db, { backupPath: path.join(backupDir, `pre_migracao_v${getSchemaVersion(db)}_${stamp}.sqlite3`) });
 
-  // Migração manual de colunas (caso a tabela já exista sem elas)
-  try { db.exec("ALTER TABLE patients ADD COLUMN status TEXT DEFAULT 'active'"); } catch (e) { }
-  try { db.exec("ALTER TABLE patients ADD COLUMN cpf TEXT"); } catch (e) { }
-  try { db.exec("ALTER TABLE patients ADD COLUMN birth_date TEXT"); } catch (e) { }
-  try { db.exec("ALTER TABLE patients ADD COLUMN address TEXT"); } catch (e) { }
-  try { db.exec("ALTER TABLE patients ADD COLUMN anamnesis TEXT"); } catch (e) { }
-  try { db.exec("ALTER TABLE patients ADD COLUMN deleted_at DATETIME"); } catch (e) { }
-  try { db.exec("ALTER TABLE documents ADD COLUMN category TEXT DEFAULT 'general'"); } catch (e) { }
-
-  try { db.exec("ALTER TABLE sessions ADD COLUMN payment_value REAL"); } catch (e) { }
-  try { db.exec("ALTER TABLE sessions ADD COLUMN payment_method TEXT"); } catch (e) { }
-  try { db.exec("ALTER TABLE sessions ADD COLUMN notes TEXT"); } catch (e) { }
-  try { db.exec("ALTER TABLE sessions ADD COLUMN confirmed BOOLEAN DEFAULT 0"); } catch (e) { }
-  try { db.exec("ALTER TABLE sessions ADD COLUMN deleted_at DATETIME"); } catch (e) { }
-
-  try { db.exec("ALTER TABLE patients ADD COLUMN payer_name TEXT"); } catch (e) { }
-  try { db.exec("ALTER TABLE patients ADD COLUMN billing_cycle TEXT DEFAULT 'per_session'"); } catch (e) { }
-  try { db.exec("ALTER TABLE patients ADD COLUMN billing_day INTEGER"); } catch (e) { }
-
-  try { db.exec("ALTER TABLE sessions ADD COLUMN type TEXT DEFAULT 'session'"); } catch (e) { }
-  try { db.exec("ALTER TABLE sessions ADD COLUMN recurrence_period TEXT"); } catch (e) { }
-
-  migrateBillingToNewTable();
   syncRecurringSessions();
   syncBillingReminders();
   startLocalServer({ getDb: () => db, app, distDir: path.join(__dirname, '../dist') });
   runAutomaticBackup();
-}
-
-function migrateBillingToNewTable() {
-  try {
-    const oldBillings = db.prepare("SELECT * FROM sessions WHERE type = 'billing' AND deleted_at IS NULL").all();
-    if (oldBillings.length > 0) {
-      console.log(`[Migration] Migrando ${oldBillings.length} lembretes antigos para billing_reminders...`);
-      for (const b of oldBillings) {
-        const exists = db.prepare("SELECT id FROM billing_reminders WHERE patient_id = ? AND due_date = ?").get(b.patient_id, b.start_time);
-        if (!exists) {
-          db.prepare(
-            "INSERT INTO billing_reminders (id, patient_id, due_date, amount, status, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
-          ).run(crypto.randomUUID(), b.patient_id, b.start_time, b.payment_value || 0, b.payment_status === 'paid' ? 'paid' : 'pending', b.notes, b.start_time);
-        }
-      }
-      db.prepare("DELETE FROM sessions WHERE type = 'billing'").run();
-      console.log(`[Migration] Migração concluída.`);
-    }
-  } catch (err) {
-    console.error('[Migration] Erro:', err);
-  }
 }
 
 ipcMain.handle('db-query', async (event, { sql, bind = [] }) => {
@@ -178,15 +68,21 @@ ipcMain.handle('db-import', async (event) => {
     const dbPath = path.join(userDataPath, 'psychology_dashboard.sqlite3');
     const backupPath = path.join(userDataPath, `backup_${Date.now()}.sqlite3`);
 
+    // Confere o arquivo ANTES de tocar no banco atual.
+    const check = validateDatabaseFile(Database, sourcePath);
+    if (!check.ok) return { success: false, error: check.error };
+
     try {
+      // Cópia consistente do banco atual (inclui o que ainda está no WAL).
       if (db) {
+        await db.backup(backupPath);
         db.close();
       }
 
-      if (fs.existsSync(dbPath)) {
-        fs.copyFileSync(dbPath, backupPath);
+      // Restos do WAL do banco antigo não podem ser aplicados sobre o importado.
+      for (const ext of ['-wal', '-shm']) {
+        if (fs.existsSync(dbPath + ext)) fs.unlinkSync(dbPath + ext);
       }
-
       fs.copyFileSync(sourcePath, dbPath);
 
       initDatabase();
@@ -281,62 +177,9 @@ ipcMain.handle('get-lan-info', async (event, params = {}) => {
 });
 
 function syncBillingReminders(patientId = null) {
-  console.log(`[Sync] Iniciando para patientId: ${patientId || 'TODOS'}`);
-
   try {
-    if (patientId) {
-      const del = db.prepare("DELETE FROM billing_reminders WHERE patient_id = ? AND status = 'pending' AND deleted_at IS NULL").run(patientId);
-      console.log(`[Sync] Removidos ${del.changes} lembretes pendentes.`);
-    } else {
-      const now = new Date().toISOString();
-      const del = db.prepare("DELETE FROM billing_reminders WHERE status = 'pending' AND due_date >= ? AND deleted_at IS NULL").run(now);
-      console.log(`[Sync] Global: Removidos ${del.changes} lembretes.`);
-    }
-
-    const patients = patientId
-      ? db.prepare("SELECT * FROM patients WHERE id = ? AND billing_cycle = 'monthly' AND billing_day IS NOT NULL AND billing_day > 0").all(patientId)
-      : db.prepare("SELECT * FROM patients WHERE billing_cycle = 'monthly' AND billing_day IS NOT NULL AND billing_day > 0").all();
-
-    console.log(`[Sync] ${patients.length} paciente(s) com faturamento mensal.`);
-
-    const now = new Date();
-    for (const p of patients) {
-      for (let i = 0; i < 6; i++) {
-        const firstOfTarget = new Date(now.getFullYear(), now.getMonth() + i, 1);
-        const lastDay = new Date(firstOfTarget.getFullYear(), firstOfTarget.getMonth() + 1, 0).getDate();
-        const day = Math.min(p.billing_day, lastDay);
-
-        const reminderDate = new Date(firstOfTarget.getFullYear(), firstOfTarget.getMonth(), day, 9, 0, 0);
-        const isoStr = reminderDate.toISOString();
-
-        const yy = firstOfTarget.getFullYear();
-        const mm = String(firstOfTarget.getMonth() + 1).padStart(2, '0');
-        const searchPrefix = `${yy}-${mm}`;
-
-        const existing = db.prepare(
-          "SELECT id FROM billing_reminders WHERE patient_id = ? AND due_date LIKE ? AND deleted_at IS NULL"
-        ).get(p.id, searchPrefix + '%');
-
-        const monthStart = new Date(firstOfTarget.getFullYear(), firstOfTarget.getMonth(), 1).toISOString();
-        const monthEnd = new Date(firstOfTarget.getFullYear(), firstOfTarget.getMonth() + 1, 0, 23, 59, 59).toISOString();
-        const sessionsInMonth = db.prepare(
-          "SELECT SUM(payment_value) as total, COUNT(*) as count FROM sessions WHERE patient_id = ? AND start_time BETWEEN ? AND ? AND deleted_at IS NULL AND (type IS NULL OR type = 'session') AND status != 'cancelled'"
-        ).get(p.id, monthStart, monthEnd);
-
-        const amount = sessionsInMonth?.total || 0;
-        const notes = `Acerto Mensal - ${sessionsInMonth?.count || 0} sessão(ões)`;
-
-        if (!existing) {
-          db.prepare(
-            "INSERT INTO billing_reminders (id, patient_id, due_date, amount, status, notes) VALUES (?, ?, ?, ?, ?, ?)"
-          ).run(crypto.randomUUID(), p.id, isoStr, amount, 'pending', notes);
-        } else {
-          db.prepare(
-            "UPDATE billing_reminders SET amount = ?, notes = ? WHERE id = ? AND status = 'pending'"
-          ).run(amount, notes, existing.id);
-        }
-      }
-    }
+    const r = sync.syncBillingReminders(db, { patientId });
+    console.log(`[Sync] Acertos (${patientId || 'todos'}): ${r.created} criado(s), ${r.updated} atualizado(s), ${r.removed} recriado(s).`);
   } catch (err) {
     console.error('[Sync] Erro:', err);
   }
@@ -406,73 +249,9 @@ ipcMain.handle('revert-billing', async (event, { billingId }) => {
 });
 
 function syncRecurringSessions() {
-  console.log('[Sync] Sincronizando sessões recorrentes...');
   try {
-    const endOfNextMonth = new Date();
-    endOfNextMonth.setMonth(endOfNextMonth.getMonth() + 2);
-    endOfNextMonth.setDate(0);
-    endOfNextMonth.setHours(23, 59, 59, 999);
-
-    const recurringSeries = db.prepare(`
-      SELECT DISTINCT recurring_id, recurrence_period, patient_id, payment_value, notes
-      FROM sessions
-      WHERE recurring_id IS NOT NULL 
-      AND recurrence_period IS NOT NULL
-      AND deleted_at IS NULL
-    `).all();
-
-    for (const series of recurringSeries) {
-      let lastSession = db.prepare(`
-        SELECT start_time 
-        FROM sessions 
-        WHERE recurring_id = ? 
-        ORDER BY start_time DESC 
-        LIMIT 1
-      `).get(series.recurring_id);
-
-      if (!lastSession) continue;
-
-      let nextStartTime = new Date(lastSession.start_time);
-
-      while (nextStartTime < endOfNextMonth) {
-        if (series.recurrence_period === 'weekly') {
-          nextStartTime.setDate(nextStartTime.getDate() + 7);
-        } else if (series.recurrence_period === 'biweekly') {
-          nextStartTime.setDate(nextStartTime.getDate() + 14);
-        } else if (series.recurrence_period === 'monthly') {
-          nextStartTime.setMonth(nextStartTime.getMonth() + 1);
-        } else {
-          break;
-        }
-
-        if (nextStartTime > endOfNextMonth) break;
-
-        const isoStr = nextStartTime.toISOString();
-        // Aqui verificamos se já existe (não deletada) antes de inserir
-        const exists = db.prepare(`
-          SELECT id FROM sessions 
-          WHERE recurring_id = ? 
-          AND start_time = ?
-        `).get(series.recurring_id, isoStr);
-
-        if (!exists) {
-          db.prepare(`
-            INSERT INTO sessions (id, patient_id, start_time, status, payment_value, recurring_id, recurrence_period, notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-          `).run(
-            crypto.randomUUID(),
-            series.patient_id,
-            isoStr,
-            'scheduled',
-            series.payment_value,
-            series.recurring_id,
-            series.recurrence_period,
-            series.notes
-          );
-          console.log(`[Sync] Sessão recorrente criada: ${series.recurring_id} em ${isoStr}`);
-        }
-      }
-    }
+    const created = sync.syncRecurringSessions(db);
+    if (created) console.log(`[Sync] ${created} sessão(ões) recorrente(s) criada(s).`);
   } catch (err) {
     console.error('[Sync] Erro ao sincronizar sessões recorrentes:', err);
   }
