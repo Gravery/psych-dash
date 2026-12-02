@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- mocks de APIs do navegador */
 import '@testing-library/jest-dom';
 import { vi } from 'vitest';
 

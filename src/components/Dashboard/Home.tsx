@@ -7,6 +7,7 @@ import Avatar from '../ui/Avatar';
 import { useToast } from '../ui/Toast';
 import { brl, firstName, greeting, longDate, localDateKey, plural, STATUS_LABEL, statusKey, timeOf, HOLIDAY_LABEL } from '../../utils/format';
 import './home.css';
+import type { Row } from '../../types/models';
 
 interface DashboardProps {
   onNavigate: (tab: string, intent?: string | null) => void;
@@ -23,11 +24,11 @@ interface OpenItem {
   date: string;
 }
 
-const api = () => (window as any).electronAPI;
+const api = () => window.electronAPI;
 
 const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onSelectPatient, onSelectSession }) => {
   const [stats, setStats] = useState({ activePatients: 0, inactivePatients: 0, pendingPayments: 0, monthlyIncome: 0, lastMonthIncome: 0 });
-  const [todaySessions, setTodaySessions] = useState<any[]>([]);
+  const [todaySessions, setTodaySessions] = useState<Row[]>([]);
   const [someActive, setSomeActive] = useState<string[]>([]);
   const [openItems, setOpenItems] = useState<OpenItem[]>([]);
   const [upcoming, setUpcoming] = useState<Record<string, number>>({});
@@ -40,6 +41,13 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onSelectPatient, onSe
   const { holidays: nextYearHolidays } = useHolidays(year + 1);
 
   const fetchData = async () => {
+    // Pacientes com cobrança mensal entram pelos acertos (billing_reminders);
+    // somar também as sessões deles contaria o mesmo dinheiro duas vezes.
+    const sessionSum = (status: 'paid' | 'pending') =>
+      `SELECT SUM(s.payment_value) as total FROM sessions s JOIN patients p ON s.patient_id = p.id
+       WHERE s.payment_status = '${status}' AND s.start_time BETWEEN ? AND ? AND s.deleted_at IS NULL
+       AND (s.type IS NULL OR s.type = 'session') AND s.status != 'cancelled'
+       AND (p.billing_cycle IS NULL OR p.billing_cycle != 'monthly')`;
     try {
       const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
       const todayEnd = new Date(); todayEnd.setHours(23, 59, 59, 999);
@@ -50,7 +58,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onSelectPatient, onSe
       const lastPrev = new Date(y, m, 0, 23, 59, 59).toISOString();
       const horizon = new Date(); horizon.setDate(horizon.getDate() + 60);
 
-      const [pActive, pInactive, sToday, sPending, bPending, sIncome, bIncome, sPrev, bPrev, sNext, patientsSample]: any = await Promise.all([
+      const [pActive, pInactive, sToday, sPending, bPending, sIncome, bIncome, sPrev, bPrev, sNext, patientsSample] = await Promise.all([
         querySQL("SELECT COUNT(*) as count FROM patients WHERE status = 'active' AND deleted_at IS NULL"),
         querySQL("SELECT COUNT(*) as count FROM patients WHERE status != 'active' AND deleted_at IS NULL"),
         querySQL(
@@ -59,7 +67,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onSelectPatient, onSe
         ),
         // Pendentes: sessões pendentes + cobranças pendentes
         querySQL(
-          "SELECT SUM(payment_value) as total FROM sessions WHERE payment_status = 'pending' AND start_time BETWEEN ? AND ? AND deleted_at IS NULL AND (type IS NULL OR type = 'session') AND status != 'cancelled'",
+          sessionSum('pending'),
           [firstDayMonth, lastDayMonth]
         ),
         querySQL(
@@ -68,7 +76,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onSelectPatient, onSe
         ),
         // Receita: sessões pagas + cobranças pagas
         querySQL(
-          "SELECT SUM(payment_value) as total FROM sessions WHERE payment_status = 'paid' AND start_time BETWEEN ? AND ? AND deleted_at IS NULL AND (type IS NULL OR type = 'session') AND status != 'cancelled'",
+          sessionSum('paid'),
           [firstDayMonth, lastDayMonth]
         ),
         querySQL(
@@ -76,7 +84,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onSelectPatient, onSe
           [firstDayMonth, lastDayMonth]
         ),
         querySQL(
-          "SELECT SUM(payment_value) as total FROM sessions WHERE payment_status = 'paid' AND start_time BETWEEN ? AND ? AND deleted_at IS NULL AND (type IS NULL OR type = 'session') AND status != 'cancelled'",
+          sessionSum('paid'),
           [firstPrev, lastPrev]
         ),
         querySQL(
@@ -98,10 +106,10 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onSelectPatient, onSe
         lastMonthIncome: (sPrev?.[0]?.total || 0) + (bPrev?.[0]?.total || 0),
       });
       setTodaySessions(sToday || []);
-      setSomeActive((patientsSample || []).map((p: any) => p.name));
+      setSomeActive((patientsSample || []).map((p) => p.name));
 
       const perDay: Record<string, number> = {};
-      (sNext || []).forEach((s: any) => {
+      (sNext || []).forEach((s) => {
         const k = localDateKey(new Date(s.start_time));
         perDay[k] = (perDay[k] || 0) + 1;
       });
@@ -110,12 +118,12 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onSelectPatient, onSe
       // Acertos e sessões em aberto
       const soon = new Date(); soon.setDate(soon.getDate() + 14);
       const past = new Date(); past.setDate(past.getDate() - 45);
-      const bills: any = await querySQL(
+      const bills = await querySQL(
         `SELECT b.id, b.patient_id, b.amount, b.due_date, p.name as patient_name FROM billing_reminders b JOIN patients p ON b.patient_id = p.id
          WHERE b.status = 'pending' AND b.deleted_at IS NULL AND b.due_date <= ? ORDER BY b.due_date ASC LIMIT 4`,
         [soon.toISOString()]
       );
-      let sessions: any = [];
+      let sessions: Row[] = [];
       const pendingSql = `SELECT s.id, s.patient_id, s.payment_value, s.start_time, p.name as patient_name FROM sessions s JOIN patients p ON s.patient_id = p.id
          WHERE s.payment_status = 'pending' AND s.status IN ('completed', 'missed') AND s.start_time BETWEEN ? AND ?
          AND s.deleted_at IS NULL AND (s.type IS NULL OR s.type = 'session')`;
@@ -125,8 +133,8 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onSelectPatient, onSe
         sessions = await querySQL(`${pendingSql} ORDER BY s.start_time DESC LIMIT 4`, [past.toISOString(), new Date().toISOString()]);
       }
       setOpenItems([
-        ...(bills || []).map((b: any) => ({ kind: 'billing' as const, id: b.id, patient_id: b.patient_id, patient_name: b.patient_name, amount: b.amount || 0, date: b.due_date })),
-        ...(sessions || []).map((s: any) => ({ kind: 'session' as const, id: s.id, patient_id: s.patient_id, patient_name: s.patient_name, amount: s.payment_value || 0, date: s.start_time })),
+        ...(bills || []).map((b) => ({ kind: 'billing' as const, id: b.id, patient_id: b.patient_id, patient_name: b.patient_name, amount: b.amount || 0, date: b.due_date })),
+        ...(sessions || []).map((s) => ({ kind: 'session' as const, id: s.id, patient_id: s.patient_id, patient_name: s.patient_name, amount: s.payment_value || 0, date: s.start_time })),
       ].slice(0, 5));
     } catch (err) {
       console.error('Error fetching dashboard stats:', err);
@@ -134,16 +142,17 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onSelectPatient, onSe
   };
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- carga assíncrona do banco ao montar
     fetchData();
     const tick = setInterval(() => setNow(new Date()), 60000);
     let unsub: (() => void) | null = null;
-    if (api()?.onRefreshData) unsub = api().onRefreshData(() => fetchData());
+    const bridge = api(); if (bridge) unsub = bridge.onRefreshData(() => fetchData());
     return () => { clearInterval(tick); if (unsub) unsub(); };
   }, []);
 
   const changed = () => window.dispatchEvent(new Event('data-changed'));
 
-  const setSessionStatus = async (session: any, status: string, undoable = true) => {
+  const setSessionStatus = async (session: Row, status: string, undoable = true) => {
     const previous = session.status;
     try {
       await execSQL('UPDATE sessions SET status = ? WHERE id = ?', [status, session.id]);
@@ -166,7 +175,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onSelectPatient, onSe
   const markPaid = async (item: OpenItem) => {
     try {
       if (item.kind === 'billing') {
-        if (api()?.markBillingPaid) await api().markBillingPaid({ billingId: item.id, paymentMethod: null, amount: item.amount });
+        const bridge = api(); if (bridge) await bridge.markBillingPaid({ billingId: item.id, paymentMethod: null, amount: item.amount });
         else await execSQL("UPDATE billing_reminders SET status = 'paid', paid_at = CURRENT_TIMESTAMP WHERE id = ?", [item.id]);
       } else {
         await execSQL("UPDATE sessions SET payment_status = 'paid' WHERE id = ?", [item.id]);
@@ -176,7 +185,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onSelectPatient, onSe
       showToast(`${item.kind === 'billing' ? 'Acerto' : 'Sessão'} de ${firstName(item.patient_name)} marcado como pago`, {
         onUndo: async () => {
           if (item.kind === 'billing') {
-            if (api()?.revertBilling) await api().revertBilling({ billingId: item.id });
+            const bridge = api(); if (bridge) await bridge.revertBilling({ billingId: item.id });
             else await execSQL("UPDATE billing_reminders SET status = 'pending', paid_at = NULL WHERE id = ?", [item.id]);
           } else {
             await execSQL("UPDATE sessions SET payment_status = 'pending' WHERE id = ?", [item.id]);

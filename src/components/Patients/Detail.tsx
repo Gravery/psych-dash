@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { ArrowLeft, Save, FileText, Clock, File, Download, Upload, CalendarPlus, Trash2, Smartphone, Phone, Mail, Cake, PenLine, Repeat } from 'lucide-react';
 import { querySQL, execSQL } from '../../db/db';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import type { Row } from '../../types/models';
 import SessionDialog from '../Calendar/SessionDialog';
 import Avatar from '../ui/Avatar';
 import { Dialog, Drawer, CloseButton } from '../ui/Overlay';
@@ -61,14 +60,14 @@ const extOf = (name: string) => {
 
 const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack, onOpenSession }) => {
   const [patient, setPatient] = useState<Patient | null>(null);
-  const [medicalRecords, setMedicalRecords] = useState<any[]>([]);
-  const [sessions, setSessions] = useState<any[]>([]);
+  const [medicalRecords, setMedicalRecords] = useState<Row[]>([]);
+  const [sessions, setSessions] = useState<Row[]>([]);
   const [newRecord, setNewRecord] = useState('');
   const [activeTab, setActiveTab] = useState<Tab>('records');
   const [isSaving, setIsSaving] = useState(false);
   const [anamnesis, setAnamnesis] = useState('');
   const [documents, setDocuments] = useState<Document[]>([]);
-  const [selectedSession, setSelectedSession] = useState<any | null>(null);
+  const [selectedSession, setSelectedSession] = useState<Row | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [showMobileUpload, setShowMobileUpload] = useState(false);
@@ -76,7 +75,7 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack, onOpenSession
   const [fileToDelete, setFileToDelete] = useState<{ id: string; name: string } | null>(null);
   const { toast, showToast } = useToast();
   const [newSession, setNewSession] = useState({
-    date: new Date().toISOString().split('T')[0],
+    date: localDateKey(new Date()),
     time: '09:00',
     payment_value: '',
     notes: '',
@@ -97,7 +96,7 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack, onOpenSession
   const fetchData = async () => {
     if (!id) return;
     try {
-      const pResult: any = await querySQL('SELECT * FROM patients WHERE id = ?', [id]);
+      const pResult = await querySQL<Patient & Row>('SELECT * FROM patients WHERE id = ?', [id]);
       if (pResult && pResult[0]) {
         setPatient(pResult[0]);
         setAnamnesis(pResult[0].anamnesis || '');
@@ -109,17 +108,17 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack, onOpenSession
           address: pResult[0].address || '',
           payer_name: pResult[0].payer_name || '',
           billing_cycle: pResult[0].billing_cycle || 'per_session',
-          billing_day: pResult[0].billing_day || ''
+          billing_day: pResult[0].billing_day ? String(pResult[0].billing_day) : ''
         });
       }
 
-      const dResult: any = await querySQL('SELECT * FROM documents WHERE patient_id = ? AND deleted_at IS NULL ORDER BY created_at DESC', [id]);
+      const dResult = await querySQL<Document>('SELECT * FROM documents WHERE patient_id = ? AND deleted_at IS NULL ORDER BY created_at DESC', [id]);
       setDocuments(dResult || []);
 
-      const rResult: any = await querySQL('SELECT * FROM medical_records WHERE patient_id = ? AND deleted_at IS NULL ORDER BY created_at DESC', [id]);
+      const rResult = await querySQL('SELECT * FROM medical_records WHERE patient_id = ? AND deleted_at IS NULL ORDER BY created_at DESC', [id]);
       setMedicalRecords(rResult || []);
 
-      const sResult: any = await querySQL("SELECT * FROM sessions WHERE patient_id = ? AND deleted_at IS NULL AND (type IS NULL OR type = 'session') ORDER BY start_time DESC", [id]);
+      const sResult = await querySQL("SELECT * FROM sessions WHERE patient_id = ? AND deleted_at IS NULL AND (type IS NULL OR type = 'session') ORDER BY start_time DESC", [id]);
       setSessions(sResult || []);
 
     } catch (err) {
@@ -136,7 +135,7 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack, onOpenSession
     isRefreshing.current = true;
     try {
       const [dResult, rResult, sResult] = await Promise.all([
-        querySQL('SELECT * FROM documents WHERE patient_id = ? AND deleted_at IS NULL ORDER BY created_at DESC', [id]),
+        querySQL<Document>('SELECT * FROM documents WHERE patient_id = ? AND deleted_at IS NULL ORDER BY created_at DESC', [id]),
         querySQL('SELECT * FROM medical_records WHERE patient_id = ? AND deleted_at IS NULL ORDER BY created_at DESC', [id]),
         querySQL("SELECT * FROM sessions WHERE patient_id = ? AND deleted_at IS NULL AND (type IS NULL OR type = 'session') ORDER BY start_time DESC", [id])
       ]);
@@ -157,8 +156,8 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack, onOpenSession
     let unsub: (() => void) | null = null;
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
-    if ((window as any).electronAPI?.onRefreshData) {
-      unsub = (window as any).electronAPI.onRefreshData((data: any) => {
+    if (window.electronAPI?.onRefreshData) {
+      unsub = window.electronAPI.onRefreshData((data) => {
         if (!data || data.patientId === id) {
           if (debounceTimer) clearTimeout(debounceTimer);
           debounceTimer = setTimeout(() => refreshLists(), 300);
@@ -190,8 +189,9 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack, onOpenSession
     }
   };
 
-  const handleExportPDF = () => {
+  const handleExportPDF = async () => {
     if (!patient) return;
+    const { jsPDF } = await import('jspdf'); // carregado só ao gerar o PDF
     const doc = new jsPDF();
     doc.setFontSize(20);
     doc.setTextColor(...BRAND_RGB);
@@ -240,7 +240,7 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack, onOpenSession
         [editForm.name, editForm.cpf.replace(/\D/g, ''), editForm.phone.replace(/\D/g, ''), editForm.email, editForm.address, anamnesis, editForm.payer_name, editForm.billing_cycle, editForm.billing_day || null, id]
       );
 
-      await (window as any).electronAPI?.syncBillingReminders?.({ patientId: id });
+      await window.electronAPI?.syncBillingReminders?.({ patientId: id });
 
       await fetchData();
       window.dispatchEvent(new Event('data-changed'));
@@ -257,8 +257,8 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack, onOpenSession
     if (!id) return;
     setIsSaving(true);
     try {
-      const res = await (window as any).electronAPI.file.upload(id, category);
-      if (res.success) {
+      const res = await window.electronAPI?.file.upload(id, category);
+      if (res?.success) {
         refreshLists();
         showToast('Documento anexado');
       }
@@ -270,7 +270,7 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack, onOpenSession
   };
 
   const handleFileOpen = async (path: string) => {
-    await (window as any).electronAPI.file.open(path);
+    await window.electronAPI?.file.open(path);
   };
 
   const handleFileDelete = async () => {
@@ -278,7 +278,7 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack, onOpenSession
     const { id: fileId } = fileToDelete;
     setFileToDelete(null);
 
-    const api = (window as any).electronAPI;
+    const api = window.electronAPI;
     if (!api?.file?.delete) {
       console.error('API de exclusão não encontrada. Reinicie o aplicativo.');
       showToast('Erro técnico: reinicie o app para aplicar a atualização.', { type: 'error' });
@@ -295,10 +295,10 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack, onOpenSession
   };
 
   const handleOpenMobileUpload = async (category: string = 'general') => {
-    if ((window as any).electronAPI?.getLanInfo) {
+    if (window.electronAPI?.getLanInfo) {
       setLanInfo(null);
       setShowMobileUpload(true);
-      const info = await (window as any).electronAPI.getLanInfo({ patientId: id, category });
+      const info = await window.electronAPI.getLanInfo({ patientId: id, category });
       setLanInfo(info);
     } else {
       showToast('O envio pelo celular funciona no aplicativo desktop.', { type: 'error' });
@@ -326,23 +326,30 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack, onOpenSession
     const value = parseMoney(newSession.payment_value) || patient?.session_value || 0;
     const recurringId = newSession.recurrence !== 'none' ? crypto.randomUUID() : null;
 
+    const period = newSession.recurrence !== 'none' ? newSession.recurrence : null;
+
     try {
+      // Mesmo fluxo da Agenda: a série guarda o período e a sincronização do app
+      // mantém as próximas sessões criadas (antes a série parava na 2ª sessão).
       await execSQL(
-        'INSERT INTO sessions (id, patient_id, start_time, status, payment_value, recurring_id, notes) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        [crypto.randomUUID(), id, new Date(startDateTime).toISOString(), 'scheduled', value, recurringId, newSession.notes]
+        'INSERT INTO sessions (id, patient_id, start_time, status, payment_value, recurring_id, recurrence_period, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [crypto.randomUUID(), id, new Date(startDateTime).toISOString(), 'scheduled', value, recurringId, period, newSession.notes]
       );
 
-      if (newSession.recurrence !== 'none') {
+      if (period && window.electronAPI) {
+        await window.electronAPI.syncRecurringSessions();
+      } else if (period) {
+        // Sem o app desktop não há sincronização: cria a próxima ocorrência.
         const nextDate = new Date(startDateTime);
-        if (newSession.recurrence === 'weekly') nextDate.setDate(nextDate.getDate() + 7);
-        else if (newSession.recurrence === 'biweekly') nextDate.setDate(nextDate.getDate() + 14);
-        else if (newSession.recurrence === 'monthly') nextDate.setMonth(nextDate.getMonth() + 1);
-
+        if (period === 'weekly') nextDate.setDate(nextDate.getDate() + 7);
+        else if (period === 'biweekly') nextDate.setDate(nextDate.getDate() + 14);
+        else if (period === 'monthly') nextDate.setMonth(nextDate.getMonth() + 1);
         await execSQL(
-          'INSERT INTO sessions (id, patient_id, start_time, status, payment_value, recurring_id, notes) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          [crypto.randomUUID(), id, nextDate.toISOString(), 'scheduled', value, recurringId, newSession.notes]
+          'INSERT INTO sessions (id, patient_id, start_time, status, payment_value, recurring_id, recurrence_period, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          [crypto.randomUUID(), id, nextDate.toISOString(), 'scheduled', value, recurringId, period, newSession.notes]
         );
       }
+      if (id) await window.electronAPI?.syncBillingReminders({ patientId: id });
 
       setShowAddModal(false);
       refreshLists();
@@ -355,8 +362,9 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack, onOpenSession
     }
   };
 
-  const handleGenerateBillingPDF = () => {
+  const handleGenerateBillingPDF = async () => {
     if (!patient) return;
+    const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]); // carregados só ao gerar o PDF
     const now = new Date();
     const firstDay = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
     const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59).toISOString();
@@ -389,7 +397,7 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack, onOpenSession
     });
 
     const total = monthlySessions.reduce((acc, s) => acc + (s.payment_value || 0), 0);
-    const finalY = (doc as any).lastAutoTable.finalY + 10;
+    const finalY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 10;
     doc.setFontSize(14);
     doc.text(`TOTAL DO MÊS: R$ ${total.toFixed(2)}`, 140, finalY);
 
@@ -408,7 +416,7 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack, onOpenSession
   }, [sessions]);
 
   const timeline = useMemo(() => [
-    ...medicalRecords.map(r => ({ ...r, type: 'manual' })),
+    ...medicalRecords.map((r): Row => ({ ...r, type: 'manual' })),
     ...sessions.filter(s => s.notes && s.notes.trim() && s.type !== 'billing').map(s => ({ ...s, type: 'session', content: s.notes, created_at: s.start_time })),
     ...documents.filter(d => d.category === 'timeline').map(d => ({ ...d, type: 'file', content: d.name, created_at: d.created_at, path: d.path }))
   ].sort((a, b) => b.created_at.localeCompare(a.created_at)), [medicalRecords, sessions, documents]);
@@ -519,7 +527,7 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack, onOpenSession
 
             {timeline.length === 0 ? (
               <div className="card empty"><p>O prontuário ainda está vazio. A primeira evolução aparece aqui.</p></div>
-            ) : timeline.map((record: any, i: number) => (
+            ) : timeline.map((record: Row, i: number) => (
               <article key={`${record.type}-${record.id}`} className={`rec rise d${Math.min(i + 1, 6)}`}>
                 <span className={`rec-ico ${record.type}`}>
                   {record.type === 'session' ? <Clock size={18} /> : record.type === 'file' ? <File size={18} /> : <PenLine size={18} />}
@@ -793,7 +801,7 @@ const PatientDetail: React.FC<PatientDetailProps> = ({ id, onBack, onOpenSession
 
       {selectedSession && (
         <SessionDialog
-          session={{ ...selectedSession, patient_name: selectedSession.patient_name || patient.name }}
+          session={{ ...selectedSession, patient_name: selectedSession.patient_name || patient.name } as React.ComponentProps<typeof SessionDialog>['session']}
           onClose={() => setSelectedSession(null)}
           onUpdate={fetchData}
           onOpenDetail={onOpenSession}

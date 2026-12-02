@@ -7,6 +7,8 @@ if (!gotTheLock) {
 }
 const path = require('path');
 const { initDatabase, getDb } = require('./db.cjs');
+const { browserModeUrl } = require('./localServer.cjs');
+const { setupAutoUpdater } = require('./updater.cjs');
 const isDev = process.env.NODE_ENV === 'development';
 
 let mainWin;
@@ -43,52 +45,6 @@ function createWindow(show = true) {
   });
 }
 
-function createTray() {
-  try {
-    const iconPath = path.join(__dirname, '../public/favicon.svg');
-    // Em Windows, SVGs podem falhar no Tray. Tentamos carregar de forma segura.
-    let trayIcon = nativeImage.createFromPath(iconPath);
-
-    if (trayIcon.isEmpty()) {
-      console.warn('Main: Ícone não carregado, usando fallback de texto.');
-      // Se falhar, criamos sem ícone ou com um ícone vazio se possível
-      // Mas Tray precisa de um ícone no Windows. 
-      // Usaremos o próprio path e deixamos o Electron tentar lidar ou falhar silenciosamente no try-catch
-    }
-
-    tray = new Tray(iconPath);
-    const contextMenu = Menu.buildFromTemplate([
-      {
-        label: 'Abrir PsychDash', click: () => {
-          if (!mainWin) createWindow();
-          else mainWin.show();
-        }
-      },
-      {
-        label: 'Modo Navegador', click: () => {
-          shell.openExternal('http://localhost:5173');
-        }
-      },
-      { type: 'separator' },
-      {
-        label: 'Sair', click: () => {
-          app.isQuitting = true;
-          app.quit();
-        }
-      }
-    ]);
-    tray.setToolTip('PsychDash Server');
-    tray.setContextMenu(contextMenu);
-    tray.on('double-click', () => {
-      if (mainWin) mainWin.show();
-      else createWindow();
-    });
-  } catch (err) {
-    console.error('Main: Erro crítico ao criar Tray:', err.message);
-    // Não deixamos o erro derrubar o app
-  }
-}
-
 app.on('second-instance', (event, commandLine, workingDirectory) => {
   if (mainWin) {
     if (mainWin.isMinimized()) mainWin.restore();
@@ -102,6 +58,7 @@ app.whenReady().then(() => {
     initDatabase();
     createTray();
     createWindow(true);
+    if (!isDev && app.isPackaged) setupAutoUpdater(() => mainWin);
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow(true);
@@ -138,7 +95,7 @@ function createTray() {
       },
       {
         label: 'Modo Navegador', click: () => {
-          shell.openExternal('http://localhost:5173');
+          shell.openExternal(browserModeUrl(isDev ? 'http://localhost:5173/' : null));
         }
       },
       { type: 'separator' },

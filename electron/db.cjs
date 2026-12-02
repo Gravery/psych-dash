@@ -1,14 +1,13 @@
 const Database = require('better-sqlite3');
 const path = require('path');
 const { app, ipcMain, dialog } = require('electron');
-const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const QRCode = require('qrcode');
 const crypto = require('crypto');
+const { startLocalServer, createUploadLink, sanitizeFileName, PORT: SERVER_PORT } = require('./localServer.cjs');
 
 let db;
-const SERVER_PORT = 3001;
 
 function initDatabase() {
   const userDataPath = app.getPath('userData');
@@ -119,7 +118,7 @@ function initDatabase() {
   migrateBillingToNewTable();
   syncRecurringSessions();
   syncBillingReminders();
-  startLocalServer();
+  startLocalServer({ getDb: () => db, app, distDir: path.join(__dirname, '../dist') });
   runAutomaticBackup();
 }
 
@@ -142,200 +141,6 @@ function migrateBillingToNewTable() {
   } catch (err) {
     console.error('[Migration] Erro:', err);
   }
-}
-
-function startLocalServer() {
-  const server = http.createServer((req, res) => {
-    const remoteIp = req.socket.remoteAddress;
-    const isLocal = remoteIp === '127.0.0.1' || remoteIp === '::1' || remoteIp === '::ffff:127.0.0.1';
-
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-
-    if (req.method === 'OPTIONS') { res.writeHead(200); res.end(); return; }
-
-    // Rota para a página de upload mobile
-    if (req.method === 'GET' && req.url.startsWith('/m/')) {
-      const parts = req.url.split('/');
-      const patientId = parts[2];
-      const category = parts[3] || 'general';
-      const categoryName = category === 'anamnesis' ? 'Anamnese' : 'Documentos';
-
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`
-        <!DOCTYPE html>
-        <html>
-        <head>
-          <meta name="viewport" content="width=device-width, initial-scale=1.0">
-          <title>Enviar para PsychDash</title>
-          <style>
-            body { font-family: -apple-system, system-ui, sans-serif; padding: 20px; background: #f8fafc; color: #1e293b; text-align: center; }
-            .card { background: white; padding: 32px 24px; border-radius: 16px; box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1); margin: 0 auto; max-width: 400px; }
-            .file-box { 
-              display: block;
-              border: 2px dashed #0ea5e9; 
-              padding: 40px 20px; 
-              border-radius: 12px; 
-              margin: 24px 0; 
-              background: #f0f9ff; 
-              cursor: pointer;
-              transition: all 0.2s;
-            }
-            .file-box:active { background: #e0f2fe; transform: scale(0.98); }
-            input { display: none; }
-            button { background: #0ea5e9; color: white; border: none; padding: 16px 24px; border-radius: 10px; font-weight: bold; width: 100%; cursor: pointer; font-size: 16px; box-shadow: 0 4px 6px -1px rgba(14, 165, 233, 0.4); }
-            button:disabled { background: #94a3b8; box-shadow: none; }
-            #status { margin-top: 24px; font-size: 15px; line-height: 1.5; }
-            #file-name { margin-top: 12px; font-weight: 600; font-size: 14px; color: #0369a1; word-break: break-all; }
-            .hint { font-size: 12px; color: #64748b; margin-top: 8px; }
-          </style>
-        </head>
-        <body>
-          <div class="card">
-            <h2 style="color: #0ea5e9; margin-bottom: 4px; font-size: 28px;">PsychDash</h2>
-            <p style="margin-top: 0; color: #64748b; font-size: 14px;">Upload para: <b style="color: #1e293b">${categoryName}</b></p>
-            
-            <label for="fileInput" class="file-box">
-              <div id="file-label" style="font-weight: 500; color: #0369a1">Toque para escolher um arquivo</div>
-              <div style="font-size: 12px; color: #0ea5e9; margin-top: 4px;">(PDF, Documentos, Imagens, etc.)</div>
-              <div id="file-name"></div>
-              <input type="file" id="fileInput">
-            </label>
-
-            <button id="uploadBtn">Enviar para o Computador</button>
-            <div id="status"></div>
-            <p class="hint">Mantenha o Wi-Fi ligado durante o envio.</p>
-          </div>
-          <script>
-            const btn = document.getElementById('uploadBtn');
-            const status = document.getElementById('status');
-            const fileInput = document.getElementById('fileInput');
-            const fileNameDiv = document.getElementById('file-name');
-            const fileLabel = document.getElementById('file-label');
-
-            fileInput.onchange = () => {
-              if (fileInput.files[0]) {
-                fileNameDiv.innerText = fileInput.files[0].name;
-                fileLabel.innerText = 'Arquivo selecionado:';
-              }
-            };
-
-            btn.onclick = async () => {
-              if (!fileInput.files[0]) return alert('Por favor, selecione um arquivo primeiro.');
-              
-              btn.disabled = true;
-              status.innerText = 'Lendo arquivo...';
-              
-              const file = fileInput.files[0];
-              const reader = new FileReader();
-              
-              reader.onload = async () => {
-                status.innerText = 'Enviando...';
-                try {
-                  const response = await fetch('/api/mobile-upload', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      patientId: '${patientId}',
-                      category: '${category}',
-                      fileName: file.name,
-                      fileData: reader.result.split(',')[1]
-                    })
-                  });
-                  const res = await response.json();
-                  if (res.success) {
-                    status.innerHTML = '<b style="color:green; font-size: 18px;">✅ Enviado com sucesso!</b><br><p style="color:#64748b">O arquivo já aparece no seu computador.</p>';
-                    fileInput.value = '';
-                    fileNameDiv.innerText = '';
-                    fileLabel.innerText = 'Enviar outro arquivo?';
-                    btn.disabled = false;
-                    btn.innerText = 'Enviar Outro';
-                  } else {
-                    throw new Error(res.error);
-                  }
-                } catch (err) {
-                  status.innerHTML = '<b style="color:red">❌ Erro: ' + err.message + '</b>';
-                  btn.disabled = false;
-                }
-              };
-              reader.readAsDataURL(file);
-            };
-          </script>
-        </body>
-        </html>
-      `);
-      return;
-    }
-
-    // API de Upload Mobile
-    if (req.method === 'POST' && req.url === '/api/mobile-upload') {
-      let body = '';
-      req.on('data', chunk => { body += chunk.toString(); });
-      req.on('end', () => {
-        try {
-          const { patientId, fileName, fileData, category } = JSON.parse(body);
-          if (!patientId || !fileName || !fileData) throw new Error('Dados incompletos');
-
-          const finalCategory = category || 'general';
-          const userDataPath = app.getPath('userData');
-          const docsDir = path.join(userDataPath, 'patient_documents', patientId);
-          if (!fs.existsSync(docsDir)) fs.mkdirSync(docsDir, { recursive: true });
-
-          const destPath = path.join(docsDir, fileName);
-          fs.writeFileSync(destPath, Buffer.from(fileData, 'base64'));
-
-          const id = crypto.randomUUID();
-          db.prepare('INSERT INTO documents (id, patient_id, name, path, category) VALUES (?, ?, ?, ?, ?)').run(id, patientId, fileName, destPath, finalCategory);
-
-          app.emit('refresh-patient-data', { patientId });
-
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ success: true }));
-        } catch (err) {
-          res.writeHead(500, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: err.message }));
-        }
-      });
-      return;
-    }
-
-    if (!isLocal) {
-      res.writeHead(403);
-      res.end(JSON.stringify({ error: 'Acesso negado: Apenas o computador local pode acessar o banco de dados.' }));
-      return;
-    }
-
-    if (req.method === 'POST') {
-      let body = '';
-      req.on('data', chunk => { body += chunk.toString(); });
-      req.on('end', () => {
-        try {
-          const { action, sql, bind } = JSON.parse(body);
-          let result;
-          if (action === 'query') result = db.prepare(sql).all(bind || []);
-          else if (action === 'exec') result = db.prepare(sql).run(bind || []);
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify(result));
-        } catch (err) {
-          res.writeHead(500, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: err.message }));
-        }
-      });
-    } else { res.writeHead(404); res.end(); }
-  });
-
-  server.on('error', (err) => {
-    if (err.code === 'EADDRINUSE') {
-      console.warn(`Main DB: Porta ${SERVER_PORT} em uso. Outra instância deve estar ativa.`);
-    } else {
-      console.error('Main DB: Erro no servidor local:', err.message);
-    }
-  });
-
-  server.listen(SERVER_PORT, '0.0.0.0', () => {
-    console.log(`Main DB: Servidor LAN rodando em port ${SERVER_PORT}`);
-  });
 }
 
 ipcMain.handle('db-query', async (event, { sql, bind = [] }) => {
@@ -405,13 +210,17 @@ ipcMain.handle('file-upload', async (event, { patientId, category = 'general' })
 
   if (filePaths && filePaths.length > 0) {
     const sourcePath = filePaths[0];
-    const fileName = path.basename(sourcePath);
     const userDataPath = app.getPath('userData');
-    const docsDir = path.join(userDataPath, 'patient_documents', patientId);
+    const docsDir = path.join(userDataPath, 'patient_documents', path.basename(String(patientId)));
 
     if (!fs.existsSync(docsDir)) fs.mkdirSync(docsDir, { recursive: true });
 
-    const destPath = path.join(docsDir, fileName);
+    // Não sobrescreve um documento com o mesmo nome: "laudo (2).pdf"
+    const cleanName = sanitizeFileName(path.basename(sourcePath));
+    const ext = path.extname(cleanName);
+    let destPath = path.join(docsDir, cleanName);
+    for (let i = 2; fs.existsSync(destPath); i++) destPath = path.join(docsDir, `${cleanName.slice(0, cleanName.length - ext.length)} (${i})${ext}`);
+    const fileName = path.basename(destPath);
     fs.copyFileSync(sourcePath, destPath);
 
     const id = require('crypto').randomUUID();
@@ -424,6 +233,12 @@ ipcMain.handle('file-upload', async (event, { patientId, category = 'general' })
 
 ipcMain.handle('file-open', async (event, { filePath }) => {
   const { shell } = require('electron');
+  // Só abre arquivos guardados pelo próprio app (documentos dos pacientes).
+  const docsRoot = path.join(app.getPath('userData'), 'patient_documents');
+  const rel = path.relative(docsRoot, path.resolve(String(filePath || '')));
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    return { success: false, error: 'Arquivo fora da pasta de documentos' };
+  }
   if (fs.existsSync(filePath)) {
     await shell.openPath(filePath);
     return { success: true };
@@ -458,10 +273,11 @@ ipcMain.handle('get-lan-info', async (event, params = {}) => {
     ips.find(ip => ip.startsWith('172.')) ||
     ips[0] || '127.0.0.1';
 
-  const url = `http://${localIp}:${SERVER_PORT}/m/${patientId}/${category}`;
+  // Link com token temporário: o celular só consegue enviar para este paciente, por 30 minutos.
+  const url = createUploadLink({ patientId, category, host: localIp });
   const qrCode = await QRCode.toDataURL(url);
 
-  return { ip: localIp, port: SERVER_PORT, url, qrCode };
+  return { ip: localIp, port: SERVER_PORT, url, qrCode, expiresInMinutes: 30 };
 });
 
 function syncBillingReminders(patientId = null) {

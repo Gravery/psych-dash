@@ -5,23 +5,23 @@ const ErrorLogger: React.FC = () => {
   const [errors, setErrors] = useState<string[]>([]);
   const [logs, setLogs] = useState<string[]>([]);
   const [isVisible, setIsVisible] = useState(false);
-  const isElectron = (window as any).electronAPI !== undefined;
-  const [isIsolated, setIsIsolated] = useState((window as any).crossOriginIsolated);
+  const isElectron = window.electronAPI !== undefined;
+  const [isIsolated, setIsIsolated] = useState(window.crossOriginIsolated);
 
 
   useEffect(() => {
     const handleError = (event: ErrorEvent) => {
-      setErrors((prev) => [...prev, `${new Date().toLocaleTimeString()}: ${event.message}`]);
+      setErrors((prev) => [...prev.slice(-199), `${new Date().toLocaleTimeString()}: ${event.message}`]);
     };
 
     const handleRejection = (event: PromiseRejectionEvent) => {
-      setErrors((prev) => [...prev, `${new Date().toLocaleTimeString()}: Promise error: ${event.reason?.message || event.reason}`]);
+      setErrors((prev) => [...prev.slice(-199), `${new Date().toLocaleTimeString()}: Promise error: ${event.reason?.message || event.reason}`]);
     };
 
     // Monkey patch console.log
     const originalLog = console.log;
     console.log = (...args) => {
-      setLogs((prev) => [...prev, `${new Date().toLocaleTimeString()}: ${args.join(' ')}`]);
+      setLogs((prev) => [...prev.slice(-199), `${new Date().toLocaleTimeString()}: ${args.join(' ')}`]);
       originalLog(...args);
     };
 
@@ -29,7 +29,7 @@ const ErrorLogger: React.FC = () => {
     window.addEventListener('unhandledrejection', handleRejection);
 
     const checkIsolated = setInterval(() => {
-      setIsIsolated((window as any).crossOriginIsolated);
+      setIsIsolated(window.crossOriginIsolated);
     }, 1000);
 
     return () => {

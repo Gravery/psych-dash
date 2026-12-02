@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ArrowLeft, Save, CheckCircle, Plus, Maximize2, Minimize2, Printer, ArrowRight, Repeat } from 'lucide-react';
-import jsPDF from 'jspdf';
 import { querySQL, execSQL } from '../../db/db';
 import Avatar from '../ui/Avatar';
 import Logo from '../ui/Logo';
 import { useToast } from '../ui/Toast';
 import { METHOD_LABEL, PAYMENT_LABEL, RECURRENCE_LABEL, STATUS_LABEL, brl, moneyInput, parseMoney, statusKey, paymentKey } from '../../utils/format';
 import './calendar.css';
+import type { Row } from '../../types/models';
 
 interface SessionDetailProps {
   id: string | null;
@@ -18,9 +18,9 @@ interface SessionDetailProps {
 const PROMPTS = ['Tema central', 'Afeto e humor', 'Intervenções', 'Combinados'];
 
 const SessionDetail: React.FC<SessionDetailProps> = ({ id, onBack, backLabel = 'Voltar', onOpenPatient }) => {
-  const [session, setSession] = useState<any>(null);
-  const [patient, setPatient] = useState<any>(null);
-  const [previous, setPrevious] = useState<any>(null);
+  const [session, setSession] = useState<Row | null>(null);
+  const [patient, setPatient] = useState<Row | null>(null);
+  const [previous, setPrevious] = useState<Row | null>(null);
   const [ordinal, setOrdinal] = useState<number | null>(null);
   const [notes, setNotes] = useState('');
   const [paymentValue, setPaymentValue] = useState('');
@@ -37,7 +37,7 @@ const SessionDetail: React.FC<SessionDetailProps> = ({ id, onBack, backLabel = '
     const fetchData = async () => {
       if (!id) return;
       try {
-        const sResult: any = await querySQL('SELECT * FROM sessions WHERE id = ?', [id]);
+        const sResult = await querySQL('SELECT * FROM sessions WHERE id = ?', [id]);
         if (sResult && sResult[0]) {
           const s = sResult[0];
           setSession(s);
@@ -46,7 +46,7 @@ const SessionDetail: React.FC<SessionDetailProps> = ({ id, onBack, backLabel = '
           setPaymentStatus(s.payment_status || 'pending');
           setPaymentMethod(s.payment_method || '');
 
-          const [pResult, prev, count]: any = await Promise.all([
+          const [pResult, prev, count] = await Promise.all([
             querySQL('SELECT * FROM patients WHERE id = ?', [s.patient_id]),
             querySQL(
               "SELECT start_time, notes, status FROM sessions WHERE patient_id = ? AND start_time < ? AND deleted_at IS NULL AND notes IS NOT NULL AND notes != '' ORDER BY start_time DESC LIMIT 1",
@@ -110,12 +110,13 @@ const SessionDetail: React.FC<SessionDetailProps> = ({ id, onBack, backLabel = '
     if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
     setIsSaving(true);
     try {
-      const status = complete ? 'completed' : session.status;
+      if (!session) return;
+    const status = complete ? 'completed' : session.status;
       await execSQL(
         'UPDATE sessions SET notes = ?, payment_value = ?, payment_status = ?, status = ?, payment_method = ? WHERE id = ?',
         [notes, parseMoney(paymentValue), paymentStatus, status, paymentMethod || null, id]
       );
-      await (window as any).electronAPI?.syncBillingReminders?.({ patientId: session.patient_id });
+      await window.electronAPI?.syncBillingReminders?.({ patientId: session.patient_id });
       setAutosave('saved');
       showToast(complete ? 'Sessão concluída e prontuário atualizado' : 'Alterações salvas');
       setSession({ ...session, status, payment_status: paymentStatus });
@@ -129,17 +130,17 @@ const SessionDetail: React.FC<SessionDetailProps> = ({ id, onBack, backLabel = '
   };
 
   const changeStatus = async (status: string) => {
-    if (!id || status === session.status) return;
+    if (!id || !session || status === session.status) return;
     const previousStatus = session.status;
     try {
       await execSQL('UPDATE sessions SET status = ? WHERE id = ?', [status, id]);
-      await (window as any).electronAPI?.syncBillingReminders?.({ patientId: session.patient_id });
+      await window.electronAPI?.syncBillingReminders?.({ patientId: session.patient_id });
       setSession({ ...session, status });
       window.dispatchEvent(new Event('data-changed'));
       showToast(`Sessão marcada como ${STATUS_LABEL[status].toLowerCase()}`, {
         onUndo: async () => {
           await execSQL('UPDATE sessions SET status = ? WHERE id = ?', [previousStatus, id]);
-          setSession((s: any) => ({ ...s, status: previousStatus }));
+          setSession((s: Row | null) => (s ? { ...s, status: previousStatus } : s));
           window.dispatchEvent(new Event('data-changed'));
         },
       });
@@ -148,8 +149,9 @@ const SessionDetail: React.FC<SessionDetailProps> = ({ id, onBack, backLabel = '
     }
   };
 
-  const printReceipt = () => {
+  const printReceipt = async () => {
     if (!session || !patient) return;
+    const { jsPDF } = await import('jspdf'); // carregado só ao gerar o PDF
     const doc = new jsPDF();
     doc.setFontSize(20);
     doc.setTextColor(15, 81, 53);

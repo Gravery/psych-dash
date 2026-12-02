@@ -27,13 +27,13 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, onTabChange, onOpenSession
     try {
       const start = new Date(); start.setHours(0, 0, 0, 0);
       const end = new Date(); end.setHours(23, 59, 59, 999);
-      const [p, t, n]: any = await Promise.all([
+      const [p, t, n] = await Promise.all([
         querySQL("SELECT COUNT(*) as count FROM patients WHERE status = 'active' AND deleted_at IS NULL"),
         querySQL(
           "SELECT COUNT(*) as count FROM sessions WHERE start_time BETWEEN ? AND ? AND deleted_at IS NULL AND (type IS NULL OR type = 'session') AND status != 'cancelled'",
           [start.toISOString(), end.toISOString()]
         ),
-        querySQL(
+        querySQL<NextSession>(
           `SELECT s.id, s.start_time, p.name as patient_name FROM sessions s JOIN patients p ON s.patient_id = p.id
            WHERE s.start_time BETWEEN ? AND ? AND s.deleted_at IS NULL AND s.status = 'scheduled'
            AND (s.type IS NULL OR s.type = 'session') ORDER BY s.start_time ASC LIMIT 1`,
@@ -49,6 +49,7 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, onTabChange, onOpenSession
   };
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- carga assíncrona do banco ao montar
     load();
   }, [activeTab]);
 

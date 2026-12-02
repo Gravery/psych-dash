@@ -3,6 +3,7 @@ import { CircleDollarSign, Save, CheckCircle, RotateCcw, Trash2 } from 'lucide-r
 import { execSQL, querySQL } from '../../db/db';
 import { Dialog, CloseButton } from '../ui/Overlay';
 import { METHOD_LABEL, STATUS_LABEL, brl, moneyInput, parseMoney, statusKey } from '../../utils/format';
+import type { Row } from '../../types/models';
 
 interface BillingReminder {
   id: string;
@@ -26,7 +27,7 @@ const BillingDialog: React.FC<BillingDialogProps> = ({ billing, onClose, onUpdat
   const [amount, setAmount] = useState(moneyInput(billing.amount || 0));
   const [paymentMethod, setPaymentMethod] = useState(billing.payment_method || '');
   const [notes, setNotes] = useState(billing.notes || '');
-  const [linkedSessions, setLinkedSessions] = useState<any[]>([]);
+  const [linkedSessions, setLinkedSessions] = useState<Row[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const notesRef = React.useRef<HTMLTextAreaElement>(null);
 
@@ -46,14 +47,14 @@ const BillingDialog: React.FC<BillingDialogProps> = ({ billing, onClose, onUpdat
       const monthStart = new Date(dueDate.getFullYear(), dueDate.getMonth(), 1).toISOString();
       const monthEnd = new Date(dueDate.getFullYear(), dueDate.getMonth() + 1, 0, 23, 59, 59).toISOString();
 
-      const sessions: any = await querySQL(
+      const sessions = await querySQL(
         "SELECT * FROM sessions WHERE patient_id = ? AND start_time BETWEEN ? AND ? AND deleted_at IS NULL AND (type IS NULL OR type = 'session') ORDER BY start_time ASC",
         [billing.patient_id, monthStart, monthEnd]
       );
       setLinkedSessions(sessions || []);
 
       if (parseMoney(amount) === 0 && sessions && sessions.length > 0) {
-        const total = sessions.reduce((sum: number, s: any) => sum + (s.payment_value || 0), 0);
+        const total = sessions.reduce((sum: number, s: Row) => sum + (s.payment_value || 0), 0);
         setAmount(moneyInput(total));
       }
     } catch (err) {
@@ -70,11 +71,18 @@ const BillingDialog: React.FC<BillingDialogProps> = ({ billing, onClose, onUpdat
   const handleMarkPaid = async () => {
     setIsSaving(true);
     try {
-      await (window as any).electronAPI.markBillingPaid({
-        billingId: billing.id,
-        paymentMethod: paymentMethod || null,
-        amount: parseMoney(amount)
-      });
+      if (window.electronAPI) {
+        await window.electronAPI.markBillingPaid({
+          billingId: billing.id,
+          paymentMethod: paymentMethod || null,
+          amount: parseMoney(amount)
+        });
+      } else {
+        await execSQL(
+          "UPDATE billing_reminders SET status = 'paid', paid_at = CURRENT_TIMESTAMP, payment_method = ?, amount = ? WHERE id = ?",
+          [paymentMethod || null, parseMoney(amount), billing.id]
+        );
+      }
       done();
     } catch (err) {
       console.error('Error marking billing as paid:', err);
@@ -90,7 +98,8 @@ const BillingDialog: React.FC<BillingDialogProps> = ({ billing, onClose, onUpdat
     setShowConfirmRevert(false);
     setIsSaving(true);
     try {
-      await (window as any).electronAPI.revertBilling({ billingId: billing.id });
+      if (window.electronAPI) await window.electronAPI.revertBilling({ billingId: billing.id });
+      else await execSQL("UPDATE billing_reminders SET status = 'pending', paid_at = NULL, payment_method = NULL WHERE id = ?", [billing.id]);
       done();
     } catch (err) {
       console.error('Error reverting billing:', err);
