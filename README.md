@@ -59,7 +59,7 @@ npm run electron:build
 
 ## 🚢 Publicar uma Release
 
-As releases são geradas pelo GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)). Ao receber uma tag `v*`, o workflow roda num Windows, instala as dependências, roda os testes, compila o instalador (recompilando o `better-sqlite3` para o Electron) e publica numa GitHub Release com o nome da tag o `.exe`, o `.blockmap` e o `latest.yml` (estes dois usados pela atualização automática).
+As releases são geradas pelo GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)). Ao receber uma tag `v*`, o workflow roda num Windows, instala as dependências, roda os testes do front e os testes de migração do banco (`npm run test:db`; se algum falhar, nada é publicado), compila o instalador (recompilando o `better-sqlite3` para o Electron) e publica numa GitHub Release com o nome da tag o `.exe`, o `.blockmap` e o `latest.yml` (estes dois usados pela atualização automática).
 
 A versão do app vem da tag: o workflow aplica o número da tag ao `package.json` antes do build, então não é preciso alterar a versão no repositório. A tag só precisa ser maior que a da última release, senão os apps instalados não oferecem a atualização.
 

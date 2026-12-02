@@ -56,8 +56,21 @@ jobs:
       - name: Instalar dependências
         run: npm ci --legacy-peer-deps
 
+      # Testes do front (Node + jsdom). Rodam antes do rebuild abaixo, enquanto
+      # o better-sqlite3 ainda está compilado para o Node.
       - name: Testes
         run: npm test
+
+      # Os testes de migração do banco rodam no Node do Electron, então o
+      # better-sqlite3 precisa ser recompilado para o ABI do Electron antes.
+      # Pulado em tags antigas, que ainda não tinham esses testes.
+      - name: Recompilar módulos nativos para o Electron
+        if: hashFiles('vitest.db.config.mjs') != ''
+        run: npx electron-builder install-app-deps
+
+      - name: Testes de migração do banco
+        if: hashFiles('vitest.db.config.mjs') != ''
+        run: npm run test:db
 
       # O electron-builder recompila o better-sqlite3 para o ABI do Electron
       # antes de empacotar (npmRebuild, ligado por padrão). --publish never:
