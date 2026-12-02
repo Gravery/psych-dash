@@ -33,13 +33,14 @@
 ## 🏗️ Guia de Desenvolvimento
 
 ### Pré-requisitos
-- Node.js (Versão 18 ou superior)
+- Node.js (Versão 22 ou superior; o Vite 8 não roda no Node 18)
 - npm
 
 ### Instalação
 ```bash
-npm install
+npm install --legacy-peer-deps
 ```
+O `--legacy-peer-deps` é necessário porque o `vite-plugin-pwa` ainda não declara suporte ao Vite 8.
 
 ### Rodar em Desenvolvimento
 ```bash
@@ -54,7 +55,30 @@ Para gerar o instalador profissional do Windows (`.exe`):
 ```bash
 npm run electron:build
 ```
-2. O instalador será gerado na pasta `dist_electron/` com o nome `PsychDash Setup 1.0.0.exe`.
+2. O instalador será gerado na pasta `dist_electron/` com o nome `PsychDash Setup <versão>.exe`.
+
+## 🚢 Publicar uma Release
+
+As releases são geradas pelo GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)). Ao receber uma tag `v*`, o workflow roda num Windows, instala as dependências, roda os testes, compila o instalador (recompilando o `better-sqlite3` para o Electron) e publica o `.exe` numa GitHub Release com o nome da tag.
+
+1. Atualize a versão no `package.json` (sem criar tag ainda) e faça commit na `main`:
+```bash
+npm version 1.2.0 --no-git-tag-version
+git commit -am "versão 1.2.0"
+git push
+```
+2. Crie a tag com o **mesmo número** e envie:
+```bash
+git tag v1.2.0
+git push origin v1.2.0
+```
+3. Acompanhe na aba **Actions** do GitHub. Ao terminar, o instalador aparece em **Releases**, com notas geradas a partir dos commits.
+
+Se a tag e a versão do `package.json` não baterem, o workflow falha logo no início com uma mensagem explicando o que corrigir. Nesse caso, apague a tag (`git push --delete origin v1.2.0` e `git tag -d v1.2.0`), corrija a versão e repita.
+
+Para só conferir se o build passa, sem publicar nada, rode o workflow manualmente em **Actions → Release → Run workflow**: o instalador fica disponível como artefato da execução por 14 dias.
+
+O instalador não é assinado digitalmente, então o Windows SmartScreen pode mostrar um aviso na primeira instalação ("Mais informações → Executar assim mesmo").
 
 ---
 *Desenvolvido para proporcionar uma experiência fluida e segura no cotidiano clínico.*
