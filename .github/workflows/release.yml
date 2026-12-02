@@ -1,0 +1,113 @@
+# Gera o instalador do Windows e publica numa GitHub Release.
+#
+# - Push de uma tag `v*` (ex.: v1.2.0): testa, compila e publica o instalador
+#   (.exe, .blockmap e latest.yml, usados pelo electron-updater) na Release
+#   da tag. A versão do app é tirada da tag, não do package.json.
+# - Execução manual (workflow_dispatch): testa e compila, e deixa o instalador
+#   como artefato do workflow, sem criar Release. Útil para conferir o build.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      # A tag é a fonte da versão: o electron-updater compara a versão do app
+      # instalado com a da release, então o instalador precisa sair com o
+      # número da tag, mesmo que o package.json do repositório esteja atrás.
+      # A mudança fica só no runner; nada é commitado de volta.
+      - name: Definir versão a partir da tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          if ! [[ "$TAG_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error title=Tag inválida::A tag $GITHUB_REF_NAME não é uma versão semver (esperado algo como v1.4.1)."
+            exit 1
+          fi
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          npm version "$TAG_VERSION" --no-git-tag-version --allow-same-version
+          echo "Versão do app: $TAG_VERSION (package.json do repositório: $PKG_VERSION)."
+
+      # --legacy-peer-deps: vite-plugin-pwa ainda não declara suporte ao Vite 8.
+      - name: Instalar dependências
+        run: npm ci --legacy-peer-deps
+
+      # Testes do front (Node + jsdom). Rodam antes do rebuild abaixo, enquanto
+      # o better-sqlite3 ainda está compilado para o Node.
+      - name: Testes
+        run: npm test
+
+      # Os testes de migração do banco rodam no Node do Electron, então o
+      # better-sqlite3 precisa ser recompilado para o ABI do Electron antes.
+      # Pulado em tags antigas, que ainda não tinham esses testes.
+      - name: Recompilar módulos nativos para o Electron
+        if: hashFiles('vitest.db.config.mjs') != ''
+        run: npx electron-builder install-app-deps
+
+      - name: Testes de migração do banco
+        if: hashFiles('vitest.db.config.mjs') != ''
+        run: npm run test:db
+
+      # O electron-builder recompila o better-sqlite3 para o ABI do Electron
+      # antes de empacotar (npmRebuild, ligado por padrão). --publish never:
+      # quem publica é o passo seguinte, não o electron-builder.
+      - name: Build do instalador
+        run: npm run electron:build -- --publish never
+
+      - name: Conferir saída
+        shell: bash
+        run: |
+          ls -la dist_electron
+          ls dist_electron/*.exe > /dev/null
+          # latest.yml só é gerado quando o package.json tem build.publish;
+          # sem ele o electron-updater dos apps instalados não acha a release.
+          if [ ! -f dist_electron/latest.yml ]; then
+            echo "::warning title=Sem latest.yml::dist_electron/latest.yml não foi gerado (falta build.publish no package.json?). A atualização automática não vai encontrar esta release."
+          fi
+
+      - name: Enviar como artefato do workflow
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v6
+        with:
+          name: PsychDash-windows
+          path: |
+            dist_electron/*.exe
+            dist_electron/*.blockmap
+            dist_electron/latest.yml
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publicar na GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist_electron/*.exe
+            dist_electron/*.blockmap
+            dist_electron/latest.yml
+          generate_release_notes: true
+          fail_on_unmatched_files: false
