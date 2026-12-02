@@ -1,7 +1,8 @@
 # Gera o instalador do Windows e publica numa GitHub Release.
 #
 # - Push de uma tag `v*` (ex.: v1.2.0): testa, compila e publica o instalador
-#   na Release da tag. A versão do package.json precisa ser igual à da tag.
+#   (.exe, .blockmap e latest.yml, usados pelo electron-updater) na Release
+#   da tag. A versão do app é tirada da tag, não do package.json.
 # - Execução manual (workflow_dispatch): testa e compila, e deixa o instalador
 #   como artefato do workflow, sem criar Release. Útil para conferir o build.
 name: Release
@@ -34,17 +35,22 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Conferir versão da tag
+      # A tag é a fonte da versão: o electron-updater compara a versão do app
+      # instalado com a da release, então o instalador precisa sair com o
+      # número da tag, mesmo que o package.json do repositório esteja atrás.
+      # A mudança fica só no runner; nada é commitado de volta.
+      - name: Definir versão a partir da tag
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: |
           TAG_VERSION="${GITHUB_REF_NAME#v}"
-          PKG_VERSION="$(node -p "require('./package.json').version")"
-          if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
-            echo "::error title=Versão não bate::A tag é $GITHUB_REF_NAME, mas o package.json está na versão $PKG_VERSION. Atualize com 'npm version $TAG_VERSION --no-git-tag-version', faça commit e crie a tag de novo."
+          if ! [[ "$TAG_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error title=Tag inválida::A tag $GITHUB_REF_NAME não é uma versão semver (esperado algo como v1.4.1)."
             exit 1
           fi
-          echo "Versão $PKG_VERSION confere com a tag $GITHUB_REF_NAME."
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          npm version "$TAG_VERSION" --no-git-tag-version --allow-same-version
+          echo "Versão do app: $TAG_VERSION (package.json do repositório: $PKG_VERSION)."
 
       # --legacy-peer-deps: vite-plugin-pwa ainda não declara suporte ao Vite 8.
       - name: Instalar dependências
@@ -64,6 +70,11 @@ jobs:
         run: |
           ls -la dist_electron
           ls dist_electron/*.exe > /dev/null
+          # latest.yml só é gerado quando o package.json tem build.publish;
+          # sem ele o electron-updater dos apps instalados não acha a release.
+          if [ ! -f dist_electron/latest.yml ]; then
+            echo "::warning title=Sem latest.yml::dist_electron/latest.yml não foi gerado (falta build.publish no package.json?). A atualização automática não vai encontrar esta release."
+          fi
 
       - name: Enviar como artefato do workflow
         if: github.event_name == 'workflow_dispatch'
