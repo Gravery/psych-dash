@@ -11,6 +11,7 @@ import { Dialog, Drawer, CloseButton } from '../ui/Overlay';
 import { useToast } from '../ui/Toast';
 import { HOLIDAY_LABEL, RECURRENCE_LABEL, STATUS_LABEL, brl, firstName, moneyInput, parseMoney, statusKey, timeOf } from '../../utils/format';
 import './calendar.css';
+import type { Row } from '../../types/models';
 
 const getLocalDateString = (date: Date) => {
   const y = date.getFullYear();
@@ -38,13 +39,13 @@ const CalendarView: React.FC<CalendarViewProps> = ({ intent, onIntentHandled, on
   const initialKey = getCalendarCacheKey('month', currentDate);
   const initialCache = getCalendarCache(initialKey);
 
-  const [sessions, setSessions] = useState<any[]>(() => initialCache?.sessions || []);
-  const [billings, setBillings] = useState<any[]>(() => initialCache?.billings || []);
-  const [patients, setPatients] = useState<any[]>(() => initialCache?.patients || []);
+  const [sessions, setSessions] = useState<Row[]>(() => initialCache?.sessions || []);
+  const [billings, setBillings] = useState<Row[]>(() => initialCache?.billings || []);
+  const [patients, setPatients] = useState<Row[]>(() => initialCache?.patients || []);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showBillingModal, setShowBillingModal] = useState(false);
-  const [selectedSession, setSelectedSession] = useState<any | null>(null);
-  const [selectedBilling, setSelectedBilling] = useState<any | null>(null);
+  const [selectedSession, setSelectedSession] = useState<Row | null>(null);
+  const [selectedBilling, setSelectedBilling] = useState<Row | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [filterType, setFilterType] = useState<'all' | 'sessions' | 'billings'>('all');
   const [selectedDay, setSelectedDay] = useState(() => getLocalDateString(new Date()));
@@ -62,7 +63,7 @@ const CalendarView: React.FC<CalendarViewProps> = ({ intent, onIntentHandled, on
 
   const [newBilling, setNewBilling] = useState({
     patient_id: '',
-    date: new Date().toISOString().split('T')[0],
+    date: getLocalDateString(new Date()),
     amount: '',
     notes: ''
   });
@@ -177,8 +178,8 @@ const CalendarView: React.FC<CalendarViewProps> = ({ intent, onIntentHandled, on
     let unsubscribe: (() => void) | null = null;
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
-    if ((window as any).electronAPI?.onRefreshData) {
-      unsubscribe = (window as any).electronAPI.onRefreshData(() => {
+    if (window.electronAPI?.onRefreshData) {
+      unsubscribe = window.electronAPI.onRefreshData(() => {
         invalidateCalendarCache();
         if (debounceTimer) clearTimeout(debounceTimer);
         debounceTimer = setTimeout(() => fetchData(true, true), 300);
@@ -241,11 +242,11 @@ const CalendarView: React.FC<CalendarViewProps> = ({ intent, onIntentHandled, on
 
       if (newSession.recurrence !== 'none') {
         // Gatilha sincronização no backend para preencher os próximos meses
-        await (window as any).electronAPI?.syncRecurringSessions?.();
+        await window.electronAPI?.syncRecurringSessions?.();
       }
 
       // Sincroniza faturamento para atualizar os valores de "Acerto" no calendário
-      await (window as any).electronAPI?.syncBillingReminders?.({ patientId: newSession.patient_id });
+      await window.electronAPI?.syncBillingReminders?.({ patientId: newSession.patient_id });
 
       setShowAddModal(false);
       setSelectedDay(newSession.date);
@@ -272,7 +273,7 @@ const CalendarView: React.FC<CalendarViewProps> = ({ intent, onIntentHandled, on
 
       setShowBillingModal(false);
       setSelectedDay(newBilling.date);
-      setNewBilling({ patient_id: '', date: new Date().toISOString().split('T')[0], amount: '', notes: '' });
+      setNewBilling({ patient_id: '', date: getLocalDateString(new Date()), amount: '', notes: '' });
       refreshAll();
       showToast(`Lembrete de acerto criado${patient ? ` para ${firstName(patient.name)}` : ''}`);
     } catch (err) {
@@ -318,7 +319,7 @@ const CalendarView: React.FC<CalendarViewProps> = ({ intent, onIntentHandled, on
 
   // Agrupa sessões e acertos por dia
   const byDay = useMemo(() => {
-    const map: Record<string, { sessions: any[]; billings: any[] }> = {};
+    const map: Record<string, { sessions: Row[]; billings: Row[] }> = {};
     const ensure = (k: string) => (map[k] = map[k] || { sessions: [], billings: [] });
     if (filterType !== 'billings') {
       sessions.forEach(s => ensure(getLocalDateString(new Date(s.start_time))).sessions.push(s));
@@ -364,7 +365,7 @@ const CalendarView: React.FC<CalendarViewProps> = ({ intent, onIntentHandled, on
     })()
     : `${weekDays[0].toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' })} – ${weekDays[6].toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' })}`.replace(/\./g, '');
 
-  const pill = (s: any) => {
+  const pill = (s: Row) => {
     const st = statusKey(s.status);
     const paid = s.payment_status === 'paid';
     return (
@@ -382,7 +383,7 @@ const CalendarView: React.FC<CalendarViewProps> = ({ intent, onIntentHandled, on
     );
   };
 
-  const billPill = (b: any) => (
+  const billPill = (b: Row) => (
     <button key={`b-${b.id}`} type="button" className="pill billing" onClick={() => setSelectedBilling(b)} aria-label={`Acerto de ${b.patient_name}, ${b.status === 'paid' ? 'pago' : 'pendente'}`}>
       <span className="pill-t">Acerto</span>
       <span className="pill-n">{firstName(b.patient_name)}</span>
@@ -704,7 +705,7 @@ const CalendarView: React.FC<CalendarViewProps> = ({ intent, onIntentHandled, on
       {selectedSession && (
         <SessionDialog
           key={selectedSession.id}
-          session={selectedSession}
+          session={selectedSession as React.ComponentProps<typeof SessionDialog>['session']}
           onClose={() => setSelectedSession(null)}
           onUpdate={() => {
             invalidateCalendarCache();
@@ -717,7 +718,7 @@ const CalendarView: React.FC<CalendarViewProps> = ({ intent, onIntentHandled, on
       {selectedBilling && (
         <BillingDialog
           key={selectedBilling.id}
-          billing={selectedBilling}
+          billing={selectedBilling as React.ComponentProps<typeof BillingDialog>['billing']}
           onClose={() => setSelectedBilling(null)}
           onUpdate={() => {
             invalidateCalendarCache();

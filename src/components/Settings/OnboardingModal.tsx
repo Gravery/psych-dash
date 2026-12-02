@@ -18,8 +18,8 @@ const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) => {
       await execSQL("INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)", ['accent_color', 'musgo']);
       await execSQL("INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)", ['notification_sound', 'bell']);
 
-      if ((window as any).electronAPI) {
-        (window as any).electronAPI.updateAppSettings({ executionMode: mode, startWithWindows: false });
+      if (window.electronAPI) {
+        window.electronAPI.updateAppSettings({ executionMode: mode, startWithWindows: false });
       }
 
       onComplete();

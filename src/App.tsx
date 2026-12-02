@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import LoginPage from './components/Auth/LoginPage.tsx';
 import Sidebar from './components/Layout/Sidebar.tsx';
 import TopBar from './components/Layout/TopBar.tsx';
@@ -8,7 +8,7 @@ import PatientDetail from './components/Patients/Detail.tsx';
 import CalendarView from './components/Calendar/CalendarView.tsx';
 import SessionDetail from './components/Calendar/SessionDetail.tsx';
 import FinancialReport from './components/Financial/FinancialReport.tsx';
-import ErrorLogger from './components/ErrorLogger.tsx';
+import UpdateNotice from './components/UpdateNotice.tsx';
 import SettingsPage from './components/Settings/SettingsPage.tsx';
 import OnboardingModal from './components/Settings/OnboardingModal.tsx';
 import BreathingLoader from './components/ui/BreathingLoader.tsx';
@@ -17,6 +17,9 @@ import { isAuthenticated } from './utils/auth';
 import { useNotifications } from './hooks/useNotifications';
 import { applyAccent, applyTheme, watchSystemTheme } from './utils/theme';
 import { invalidateCalendarCache } from './utils/calendarCache';
+
+// Painel de diagnóstico só no desenvolvimento (no app instalado ele guardava todo log em memória).
+const ErrorLogger = import.meta.env.DEV ? lazy(() => import('./components/ErrorLogger.tsx')) : null;
 
 /** Abas que pertencem a uma seção do menu. */
 const NAV_OF: Record<string, string> = {
@@ -47,9 +50,9 @@ const App: React.FC = () => {
     const startedAt = Date.now();
     initDB().then(async () => {
       try {
-        const mode: any = await querySQL("SELECT value FROM config WHERE key = 'execution_mode'");
+        const mode = await querySQL("SELECT value FROM config WHERE key = 'execution_mode'");
         if (!mode || mode.length === 0) setShowOnboarding(true);
-        const config: any = await querySQL("SELECT value FROM config WHERE key = 'accent_color'");
+        const config = await querySQL("SELECT value FROM config WHERE key = 'accent_color'");
         applyAccent(config?.[0]?.value);
       } catch (e) {
         console.error('Erro ao carregar configurações iniciais:', e);
@@ -72,7 +75,7 @@ const App: React.FC = () => {
   useEffect(() => {
     const onConfig = async () => {
       try {
-        const config: any = await querySQL("SELECT value FROM config WHERE key = 'accent_color'");
+        const config = await querySQL("SELECT value FROM config WHERE key = 'accent_color'");
         applyAccent(config?.[0]?.value);
       } catch { /* banco ainda indisponível */ }
     };
@@ -163,7 +166,8 @@ const App: React.FC = () => {
           </div>
         </main>
       </div>
-      <ErrorLogger />
+      <UpdateNotice />
+      {ErrorLogger && <Suspense fallback={null}><ErrorLogger /></Suspense>}
       {showOnboarding && <OnboardingModal onComplete={() => setShowOnboarding(false)} />}
     </div>
   );

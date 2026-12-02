@@ -25,11 +25,11 @@ export function useHolidays(year: number) {
         city = cachedClinicConfig.city;
       } else {
         try {
-          const rows: any = await querySQL(
+          const rows = await querySQL(
             "SELECT key, value FROM config WHERE key IN ('clinic_state', 'clinic_city')"
           );
           if (Array.isArray(rows)) {
-            rows.forEach((r: any) => {
+            rows.forEach((r) => {
               if (r.key === 'clinic_state') stateCode = r.value;
               if (r.key === 'clinic_city') city = r.value;
             });

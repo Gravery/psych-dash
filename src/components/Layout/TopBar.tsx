@@ -25,7 +25,7 @@ const TopBar: React.FC<TopBarProps> = ({ onHome, onSelectPatient, onNewSession }
   const loadPatients = async () => {
     if (Date.now() - loadedAt.current < 30000) return;
     try {
-      const rows: any = await querySQL('SELECT id, name, status FROM patients WHERE deleted_at IS NULL ORDER BY name ASC');
+      const rows = await querySQL<{ id: string; name: string; status: string }>('SELECT id, name, status FROM patients WHERE deleted_at IS NULL ORDER BY name ASC');
       setPatients(rows || []);
       loadedAt.current = Date.now();
     } catch (err) {

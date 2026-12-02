@@ -2,12 +2,12 @@ import { exportDB, execSQL, querySQL } from '../db/db';
 
 /** Exporta todas as sessões em CSV (mesmo formato de antes). */
 export const exportSessionsCSV = async (): Promise<boolean> => {
-  const rows: any = await querySQL('SELECT * FROM sessions');
+  const rows = await querySQL('SELECT * FROM sessions');
   if (!rows || rows.length === 0) return false;
   const csv =
     'ID,PatientID,StartTime,Status,Notes\n' +
     rows
-      .map((r: any) => `${r.id},${r.patient_id},${r.start_time},${r.status},"${(r.notes || '').replace(/"/g, '""')}"`)
+      .map((r) => `${r.id},${r.patient_id},${r.start_time},${r.status},"${(r.notes || '').replace(/"/g, '""')}"`)
       .join('\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -23,7 +23,7 @@ export const exportSessionsCSV = async (): Promise<boolean> => {
 
 /** Faz o backup do banco e registra a data, para o lembrete do "Cofre local". */
 export const runBackup = async (): Promise<boolean> => {
-  const res: any = await exportDB();
+  const res = await exportDB();
   const ok = res === undefined || res?.success !== false;
   if (ok && !(res && res.canceled)) {
     try {
@@ -38,7 +38,7 @@ export const runBackup = async (): Promise<boolean> => {
 
 export const getLastBackup = async (): Promise<string | null> => {
   try {
-    const rows: any = await querySQL("SELECT value FROM config WHERE key = 'last_backup_at'");
+    const rows = await querySQL("SELECT value FROM config WHERE key = 'last_backup_at'");
     return rows?.[0]?.value || null;
   } catch {
     return null;

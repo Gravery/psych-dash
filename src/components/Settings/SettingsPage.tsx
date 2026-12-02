@@ -10,6 +10,7 @@ import bellSound from '../../assets/sounds/bell.wav';
 import digitalSound from '../../assets/sounds/digital.wav';
 import modernSound from '../../assets/sounds/modern.wav';
 import './settings.css';
+import type { Row } from '../../types/models';
 
 const BRAZIL_STATES = [
   { uf: '', label: 'Selecione um estado...' },
@@ -61,7 +62,7 @@ const SettingsPage: React.FC = () => {
   const [notificationsEnabled, setNotificationsEnabled] = useState(true);
   const [clinicState, setClinicState] = useState('SP');
   const [clinicCity, setClinicCity] = useState('');
-  const [customHolidays, setCustomHolidays] = useState<any[]>([]);
+  const [customHolidays, setCustomHolidays] = useState<Row[]>([]);
   const [newHolidayDate, setNewHolidayDate] = useState('');
   const [newHolidayName, setNewHolidayName] = useState('');
   const [freshHoliday, setFreshHoliday] = useState<string | null>(null);
@@ -74,7 +75,7 @@ const SettingsPage: React.FC = () => {
 
   const loadCustomHolidays = async () => {
     try {
-      const list: any = await querySQL("SELECT id, date, name, type FROM custom_holidays ORDER BY date ASC");
+      const list = await querySQL("SELECT id, date, name, type FROM custom_holidays ORDER BY date ASC");
       if (Array.isArray(list)) {
         setCustomHolidays(list);
       }
@@ -86,10 +87,10 @@ const SettingsPage: React.FC = () => {
   useEffect(() => {
     const loadSettings = async () => {
       try {
-        const rows: any = await querySQL(
+        const rows = await querySQL(
           "SELECT key, value FROM config WHERE key IN ('accent_color', 'execution_mode', 'start_with_windows', 'notification_sound', 'notification_lead_time', 'notifications_enabled', 'clinic_state', 'clinic_city')"
         );
-        rows?.forEach((row: any) => {
+        rows?.forEach((row) => {
           if (row.key === 'accent_color') setAccent(normalizeAccent(row.value));
           if (row.key === 'execution_mode') setExecutionMode(row.value);
           if (row.key === 'start_with_windows') setStartWithWindows(row.value === 'true');
@@ -154,8 +155,8 @@ const SettingsPage: React.FC = () => {
     const next = !startWithWindows;
     setStartWithWindows(next);
     await persist([['start_with_windows', String(next)]], next ? 'O psychdash vai abrir com o Windows' : 'Inicialização automática desligada');
-    if ((window as any).electronAPI) {
-      (window as any).electronAPI.updateAppSettings({ startWithWindows: next });
+    if (window.electronAPI) {
+      window.electronAPI.updateAppSettings({ startWithWindows: next });
     }
   };
 
@@ -256,8 +257,8 @@ const SettingsPage: React.FC = () => {
 
   const doImport = async () => {
     setShowImport(false);
-    if ((window as any).electronAPI) {
-      const res = await (window as any).electronAPI.db.import();
+    if (window.electronAPI) {
+      const res = await window.electronAPI.db.import();
       if (res.success) {
         showToast('Banco importado! Reiniciando o aplicativo…');
         setTimeout(() => window.location.reload(), 2000);
@@ -411,7 +412,7 @@ const SettingsPage: React.FC = () => {
               <p className="t-sm t-muted">Cadastre datas da sua cidade que não constam nas listas nacionais e estaduais.</p>
             ) : (
               <div className="col">
-                {customHolidays.map((h: any) => {
+                {customHolidays.map((h) => {
                   const d = new Date(h.date + 'T12:00:00');
                   return (
                     <div key={h.id} className={`hrow ${freshHoliday === h.id ? 'fresh' : ''}`}>

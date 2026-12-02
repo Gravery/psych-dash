@@ -39,5 +39,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   markBillingPaid: (params) => ipcRenderer.invoke('mark-billing-paid', params),
   revertBilling: (params) => ipcRenderer.invoke('revert-billing', params),
   syncRecurringSessions: () => ipcRenderer.invoke('sync-recurring-sessions'),
-  updateAppSettings: (settings) => ipcRenderer.invoke('update-app-settings', settings)
+  updateAppSettings: (settings) => ipcRenderer.invoke('update-app-settings', settings),
+  onUpdateStatus: (callback) => {
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on('update-status', listener);
+    return () => ipcRenderer.removeListener('update-status', listener);
+  },
+  installUpdate: () => ipcRenderer.invoke('install-update')
 });

@@ -1,7 +1,9 @@
+import type { Row } from '../types/models';
+
 export interface CachedCalendarPeriod {
-  sessions: any[];
-  billings: any[];
-  patients: any[];
+  sessions: Row[];
+  billings: Row[];
+  patients: Row[];
   fetchedAt: number;
 }
 
@@ -34,7 +36,7 @@ export function getCalendarCache(key: string): CachedCalendarPeriod | undefined 
 
 export function setCalendarCache(
   key: string,
-  data: { sessions: any[]; billings: any[]; patients?: any[] }
+  data: { sessions: Row[]; billings: Row[]; patients?: Row[] }
 ): void {
   visitedPeriods.add(key);
   memoryCache.set(key, {

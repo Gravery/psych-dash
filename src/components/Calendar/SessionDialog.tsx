@@ -51,7 +51,7 @@ const SessionDialog: React.FC<SessionDialogProps> = ({ session, onClose, onUpdat
   useEffect(() => {
     const fetchBilling = async () => {
       try {
-        const result: any = await querySQL('SELECT payer_name, billing_cycle FROM patients WHERE id = ?', [session.patient_id]);
+        const result = await querySQL<{ payer_name: string; billing_cycle: string }>('SELECT payer_name, billing_cycle FROM patients WHERE id = ?', [session.patient_id]);
         if (result && result[0]) {
           setPatientBilling(result[0]);
         }
@@ -111,11 +111,11 @@ const SessionDialog: React.FC<SessionDialogProps> = ({ session, onClose, onUpdat
 
       if (finalRecurringId || editedSession.recurrence_period) {
         // Sempre sincroniza para garantir que o horizonte de 2 meses esteja preenchido
-        await (window as any).electronAPI?.syncRecurringSessions?.();
+        await window.electronAPI?.syncRecurringSessions?.();
       }
 
       // Sincroniza faturamento para atualizar os valores de "Acerto" no calendário
-      await (window as any).electronAPI?.syncBillingReminders?.({ patientId: session.patient_id });
+      await window.electronAPI?.syncBillingReminders?.({ patientId: session.patient_id });
 
       window.dispatchEvent(new Event('data-changed'));
       onUpdate();
@@ -161,7 +161,7 @@ const SessionDialog: React.FC<SessionDialogProps> = ({ session, onClose, onUpdat
       }
 
       // Sincroniza faturamento para atualizar os valores de "Acerto" no calendário
-      await (window as any).electronAPI?.syncBillingReminders?.({ patientId: session.patient_id });
+      await window.electronAPI?.syncBillingReminders?.({ patientId: session.patient_id });
 
       window.dispatchEvent(new Event('data-changed'));
       onUpdate();

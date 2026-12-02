@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- mocks de APIs do navegador */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { fetchHolidays, clearHolidaysCache, STATE_HOLIDAYS } from '../utils/holidays';
 import * as dbModule from '../db/db';

@@ -63,10 +63,10 @@ const PatientsList: React.FC<PatientsListProps> = ({ onSelectPatient, intent, on
 
   const fetchPatients = async () => {
     try {
-      const result: any = await querySQL('SELECT * FROM patients WHERE deleted_at IS NULL ORDER BY name ASC');
+      const result = await querySQL<Patient>('SELECT * FROM patients WHERE deleted_at IS NULL ORDER BY name ASC');
       setPatients(result || []);
       const nowIso = new Date().toISOString();
-      const [nexts, dones, dues]: any = await Promise.all([
+      const [nexts, dones, dues] = await Promise.all([
         querySQL(
           "SELECT patient_id, MIN(start_time) as next FROM sessions WHERE start_time >= ? AND status = 'scheduled' AND deleted_at IS NULL AND (type IS NULL OR type = 'session') GROUP BY patient_id",
           [nowIso]
@@ -81,9 +81,9 @@ const PatientsList: React.FC<PatientsListProps> = ({ onSelectPatient, intent, on
       ]);
       const map: Record<string, { next?: string; done: number; due: number }> = {};
       (result || []).forEach((p: Patient) => { map[p.id] = { done: 0, due: 0 }; });
-      (nexts || []).forEach((r: any) => { if (map[r.patient_id]) map[r.patient_id].next = r.next; });
-      (dones || []).forEach((r: any) => { if (map[r.patient_id]) map[r.patient_id].done = r.c || 0; });
-      (dues || []).forEach((r: any) => { if (map[r.patient_id]) map[r.patient_id].due = r.total || 0; });
+      (nexts || []).forEach((r) => { if (map[r.patient_id]) map[r.patient_id].next = r.next; });
+      (dones || []).forEach((r) => { if (map[r.patient_id]) map[r.patient_id].done = r.c || 0; });
+      (dues || []).forEach((r) => { if (map[r.patient_id]) map[r.patient_id].due = r.total || 0; });
       setExtra(map);
     } catch (err) {
       console.error('Error fetching patients:', err);
@@ -91,6 +91,7 @@ const PatientsList: React.FC<PatientsListProps> = ({ onSelectPatient, intent, on
   };
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- carga assíncrona do banco ao montar
     fetchPatients();
   }, []);
 
@@ -119,7 +120,7 @@ const PatientsList: React.FC<PatientsListProps> = ({ onSelectPatient, intent, on
           await execSQL('UPDATE patients SET payer_name = ?, billing_cycle = ?, billing_day = ? WHERE id = ?', [
             newPatient.payer_name.trim(), newPatient.billing_cycle, newPatient.billing_day || null, id,
           ]);
-          await (window as any).electronAPI?.syncBillingReminders?.({ patientId: id });
+          await window.electronAPI?.syncBillingReminders?.({ patientId: id });
         } catch (err) {
           console.warn('Dados de cobrança não puderam ser salvos agora:', err);
         }

@@ -119,7 +119,7 @@ export async function fetchHolidays(year: number, stateCode?: string, city?: str
   const holidaysMap = new Map<string, Holiday>();
 
   const storageCacheKey = `psychdash_national_holidays_${year}`;
-  let nationalHolidaysRaw: any[] | null = null;
+  let nationalHolidaysRaw: { date: string; name: string }[] | null = null;
 
   try {
     const cached = typeof localStorage !== 'undefined' ? localStorage.getItem(storageCacheKey) : null;
@@ -155,7 +155,7 @@ export async function fetchHolidays(year: number, stateCode?: string, city?: str
   }
 
   if (Array.isArray(nationalHolidaysRaw)) {
-    nationalHolidaysRaw.forEach((h: any) => {
+    nationalHolidaysRaw.forEach((h) => {
       if (h.date && h.name) {
         holidaysMap.set(h.date, {
           date: h.date,
@@ -183,23 +183,23 @@ export async function fetchHolidays(year: number, stateCode?: string, city?: str
   }
 
   try {
-    const dbHolidays: any = await querySQL(
+    const dbHolidays = await querySQL(
       "SELECT date, name, type FROM custom_holidays WHERE date LIKE ?",
       [`${year}-%`]
     );
 
     if (Array.isArray(dbHolidays)) {
-      dbHolidays.forEach((h: any) => {
+      dbHolidays.forEach((h) => {
         if (h.date && h.name) {
           holidaysMap.set(h.date, {
             date: h.date,
             name: h.name,
-            type: (h.type as any) || 'municipal'
+            type: (h.type as Holiday['type']) || 'municipal'
           });
         }
       });
     }
-  } catch (dbErr) {
+  } catch {
     // Ignora se tabela ainda não existe ou estiver rodando fora de contexto SQL
   }
 

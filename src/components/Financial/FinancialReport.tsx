@@ -1,12 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Download, FileSpreadsheet, ChevronLeft, ChevronRight } from 'lucide-react';
 import { querySQL } from '../../db/db';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import Avatar from '../ui/Avatar';
 import { useToast } from '../ui/Toast';
 import { METHOD_LABEL, PAYMENT_LABEL, STATUS_LABEL, brl, paymentKey, plural, statusKey } from '../../utils/format';
 import './reports.css';
+import type { Row } from '../../types/models';
 
 const months = [
   'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -26,7 +25,7 @@ const short = (v: number) => (v >= 1000 ? `R$ ${(v / 1000).toLocaleString('pt-BR
 const FinancialReport: React.FC = () => {
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth());
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
-  const [reportData, setReportData] = useState<any[]>([]);
+  const [reportData, setReportData] = useState<Row[]>([]);
   const [summary, setSummary] = useState({ total: 0, paid: 0, pending: 0 });
   const [chartData, setChartData] = useState<{ y: number; m: number; total: number; paid: number }[]>([]);
   const [filter, setFilter] = useState<'all' | 'paid' | 'pending'>('all');
@@ -39,7 +38,7 @@ const FinancialReport: React.FC = () => {
     const historyStart = new Date(selectedYear, selectedMonth - 5, 1).toISOString();
 
     try {
-      const [result, historyResult]: any = await Promise.all([
+      const [result, historyResult] = await Promise.all([
         querySQL(
           `SELECT s.*, p.name as patient_name
            FROM sessions s
@@ -68,14 +67,14 @@ const FinancialReport: React.FC = () => {
       const data = result || [];
       setReportData(data);
 
-      const total = data.filter((s: any) => s.status !== 'cancelled').reduce((acc: number, s: any) => acc + (s.payment_value || 0), 0);
-      const paid = data.filter((s: any) => s.status !== 'cancelled' && s.payment_status === 'paid').reduce((acc: number, s: any) => acc + (s.payment_value || 0), 0);
+      const total = data.filter((s: Row) => s.status !== 'cancelled').reduce((acc: number, s: Row) => acc + (s.payment_value || 0), 0);
+      const paid = data.filter((s: Row) => s.status !== 'cancelled' && s.payment_status === 'paid').reduce((acc: number, s: Row) => acc + (s.payment_value || 0), 0);
       setSummary({ total, paid, pending: total - paid });
 
       // Últimos 6 meses até o mês escolhido, inclusive os sem sessões
       const series = Array.from({ length: 6 }, (_, i) => {
         const d = new Date(selectedYear, selectedMonth - 5 + i, 1);
-        const row = (historyResult || []).find((h: any) => parseInt(h.year_val) === d.getFullYear() && parseInt(h.month_num) === d.getMonth() + 1);
+        const row = (historyResult || []).find((h: Row) => parseInt(h.year_val) === d.getFullYear() && parseInt(h.month_num) === d.getMonth() + 1);
         return { y: d.getFullYear(), m: d.getMonth(), total: row?.total_val || 0, paid: row?.paid_val || 0 };
       });
       setChartData(series);
@@ -101,8 +100,9 @@ const FinancialReport: React.FC = () => {
 
   const getStatusLabel = (status: string) => STATUS_LABEL[statusKey(status)];
 
-  const handleExportPDF = () => {
-    const doc = new jsPDF() as any;
+  const handleExportPDF = async () => {
+    const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]); // carregados só ao gerar o PDF
+    const doc = new jsPDF();
     doc.setFontSize(20);
     doc.setTextColor(15, 81, 53);
     doc.text(`Relatório Financeiro Mensal - ${months[selectedMonth]} / ${selectedYear}`, 20, 20);

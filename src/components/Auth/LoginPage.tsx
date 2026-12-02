@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { hashPassword, getStoredPassword, setStoredPassword, setAuthenticated, getDBPassword, saveDBPassword } from '../../utils/auth';
+import { hashPassword, verifyPassword, getStoredPassword, setStoredPassword, setAuthenticated, getDBPassword, saveDBPassword } from '../../utils/auth';
 import { Eye, EyeOff, ArrowRight, Lock, Monitor, WifiOff, ShieldCheck, AlertTriangle, Check } from 'lucide-react';
 import Logo, { Wordmark } from '../ui/Logo';
 import ThemeToggle from '../ThemeToggle';
@@ -75,9 +75,16 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
       setAuthenticated(true);
       onLogin();
     } else {
-      const hashed = await hashPassword(password);
-      const stored = getStoredPassword();
-      if (hashed === stored) {
+      // O banco é a fonte principal; o localStorage é só uma cópia.
+      const stored = (await getDBPassword()) || getStoredPassword();
+      const { ok, needsUpgrade } = await verifyPassword(password, stored);
+      if (ok) {
+        if (needsUpgrade) {
+          // Converte a senha antiga (SHA-256 com salt fixo) para PBKDF2 com salt aleatório.
+          const upgraded = await hashPassword(password);
+          setStoredPassword(upgraded);
+          await saveDBPassword(upgraded);
+        }
         setAuthenticated(true);
         onLogin();
       } else {
