@@ -30,7 +30,7 @@ const Logo: React.FC<LogoProps> = ({ variant = 'tile', size = 40, className = ''
 
 export const Wordmark: React.FC<{ size?: number }> = ({ size }) => (
   <span className="brand-name" style={size ? { fontSize: size } : undefined}>
-    psych<b>dash</b>
+    Psych<b>dash</b>
   </span>
 );
 

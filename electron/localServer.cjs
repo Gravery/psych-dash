@@ -111,7 +111,7 @@ const mobilePage = (token, category) => {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Enviar para o psychdash</title>
+<title>Enviar para o Psychdash</title>
 <style>
   body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #EEF1EA; color: #14261D; padding: 20px; }
   .card { max-width: 420px; margin: 24px auto; background: #fff; border-radius: 24px; padding: 28px 22px; box-shadow: 0 20px 40px -24px rgba(20,38,29,.4); text-align: center; }
@@ -197,7 +197,7 @@ function startLocalServer({ getDb, app, distDir }) {
         const link = getUploadLink(token);
         if (!link) {
           res.writeHead(410, { 'Content-Type': 'text/html; charset=utf-8' });
-          res.end('<p style="font-family:system-ui;padding:24px">Este link expirou. Gere um novo QR code no psychdash.</p>');
+          res.end('<p style="font-family:system-ui;padding:24px">Este link expirou. Gere um novo QR code no Psychdash.</p>');
           return;
         }
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });

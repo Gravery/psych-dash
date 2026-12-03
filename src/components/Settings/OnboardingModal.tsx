@@ -45,7 +45,7 @@ const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) => {
             <div className="row gap-6" aria-label="Passo 1 de 2"><span className="step on" /><span className="step" /></div>
           </div>
           <div className="col gap-8">
-            <p className="t-eyebrow">Boas-vindas ao psychdash</p>
+            <p className="t-eyebrow">Boas-vindas ao Psychdash</p>
             <h2 className="t-h1" id="onb-h">Como prefere abrir o consultório?</h2>
             <p className="t-muted">Dá para mudar depois em Ajustes › Sistema.</p>
           </div>

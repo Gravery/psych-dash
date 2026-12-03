@@ -39,6 +39,12 @@ export const hueOf = (seed = '') => {
 
 export const firstName = (name = '') => name.trim().split(/\s+/)[0] || name;
 
+/** Primeiro e último nome ("Ana Paula de Souza" → "Ana Souza"). */
+export const shortName = (name = '') => {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1]}` : parts[0] || name;
+};
+
 export const STATUS_LABEL: Record<string, string> = {
   scheduled: 'Agendada',
   completed: 'Realizada',

@@ -216,11 +216,11 @@ function validateDatabaseFile(Database, filePath) {
     const integrity = src.pragma('integrity_check', { simple: true });
     if (integrity !== 'ok') return { ok: false, error: 'O arquivo está corrompido.' };
     for (const t of ['patients', 'sessions']) {
-      if (!tableExists(src, t)) return { ok: false, error: 'O arquivo não é um backup do psychdash.' };
+      if (!tableExists(src, t)) return { ok: false, error: 'O arquivo não é um backup do Psychdash.' };
     }
     const version = getSchemaVersion(src);
     if (version > SCHEMA_VERSION) {
-      return { ok: false, error: 'Este backup foi feito por uma versão mais nova do app. Atualize o psychdash antes de importar.' };
+      return { ok: false, error: 'Este backup foi feito por uma versão mais nova do app. Atualize o Psychdash antes de importar.' };
     }
     return { ok: true, version };
   } catch {
