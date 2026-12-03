@@ -8,11 +8,15 @@
 .legend i.cancelled { background: var(--line-2); }
 .legend i.billing { background: var(--plum-text); }
 .legend i.hol { background: var(--sun); border-radius: 2px; transform: rotate(45deg); }
-.cal-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; align-items: start; }
-.month-card { padding: 12px; }
+.cal-wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+/* Lista do dia: só no celular, onde o mês mostra apenas pontinhos. */
+.day-panel { display: none; }
+.month-card { padding: 10px; }
+/* Sem a coluna do dia, a agenda aproveita telas largas. */
+.content:has(.cal-wrap) { max-width: 1600px; }
 .month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .dow { padding: 6px 8px; font-size: 11.5px; font-weight: 650; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-2); }
-.day { position: relative; min-height: 128px; padding: 6px; border-radius: 16px; background: var(--ground); display: flex; flex-direction: column; gap: 4px; min-width: 0; transition: background-color .3s, box-shadow .35s var(--ease); }
+.day { position: relative; min-height: 132px; padding: 5px; border-radius: 16px; background: var(--ground); display: flex; flex-direction: column; gap: 4px; min-width: 0; transition: background-color .3s, box-shadow .35s var(--ease); }
 .day.out { background: transparent; opacity: .55; }
 .day.is-hol { background: color-mix(in srgb, var(--sun-soft) 70%, var(--ground)); }
 .day.sel { box-shadow: inset 0 0 0 2px var(--brand); }
@@ -25,7 +29,7 @@
 .day:hover .day-add, .day-add:focus-visible { opacity: 1; }
 .day-add:hover { background: var(--surface); color: var(--brand-text); transform: rotate(90deg); }
 .day-items { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.pill { display: flex; align-items: center; gap: 5px; width: 100%; min-height: 24px; padding: 0 6px; border-radius: 8px; font-size: 12px; font-weight: 600; text-align: left; background: var(--sky-soft); color: var(--sky-text); transition: transform .35s var(--spring), box-shadow .25s; }
+.pill { display: flex; align-items: center; gap: 4px; width: 100%; min-height: 26px; padding: 0 5px 0 6px; border-radius: 8px; font-size: 12.5px; font-weight: 600; text-align: left; background: var(--sky-soft); color: var(--sky-text); transition: transform .35s var(--spring), box-shadow .25s; }
 .pill:hover { transform: translateX(2px); box-shadow: var(--shadow-1); }
 .pill.completed { background: var(--brand-soft); color: var(--brand-text); }
 .pill.missed { background: var(--pop-soft); color: var(--pop-text); }
@@ -98,7 +102,6 @@ body.focus-mode .ses-split { grid-template-columns: minmax(0, 1fr); }
 body.focus-mode .note-area { min-height: 62vh !important; }
 body.focus-mode .editor { animation: pop .6s var(--spring); }
 
-@media (max-width: 1240px) { .cal-wrap { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 760px) {
   .cal-bar .seg { flex: 1 1 auto; }
   .cal-bar .seg button { flex: 1; padding: 0 8px; }
@@ -109,6 +112,7 @@ body.focus-mode .editor { animation: pop .6s var(--spring); }
   .day-top { justify-content: center; }
   .day-hol, .day-items, .day-add { display: none; }
   .day-dots { display: flex; }
+  .day-panel { display: block; }
   .day-n { width: 34px; height: 34px; }
   .day-n::after { content: ""; position: absolute; inset: 0; }
 }

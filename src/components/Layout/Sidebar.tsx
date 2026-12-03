@@ -79,7 +79,7 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, onTabChange, onOpenSession
 
   return (
     <aside className="side" aria-label="Menu principal">
-      <button type="button" className="brand" onClick={() => onTabChange('dashboard')} aria-label="psychdash, início">
+      <button type="button" className="brand" onClick={() => onTabChange('dashboard')} aria-label="Psychdash, início">
         <Logo />
         <Wordmark />
       </button>

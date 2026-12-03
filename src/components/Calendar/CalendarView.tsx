@@ -9,7 +9,7 @@ import Avatar from '../ui/Avatar';
 import Logo from '../ui/Logo';
 import { Dialog, Drawer, CloseButton } from '../ui/Overlay';
 import { useToast } from '../ui/Toast';
-import { HOLIDAY_LABEL, RECURRENCE_LABEL, STATUS_LABEL, brl, firstName, moneyInput, parseMoney, statusKey, timeOf } from '../../utils/format';
+import { HOLIDAY_LABEL, RECURRENCE_LABEL, STATUS_LABEL, brl, firstName, moneyInput, parseMoney, shortName, statusKey, timeOf } from '../../utils/format';
 import './calendar.css';
 import type { Row } from '../../types/models';
 
@@ -24,6 +24,15 @@ const HOUR_PX = 56;
 const FIRST_HOUR = 7;
 const LAST_HOUR = 21;
 const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+/** Itens visíveis por dia na visão de mês antes do "+N mais". */
+const DAY_LIMIT = 5;
+
+/** Horário curto para caber o nome no mês: "8h", "9h30". */
+const compactTime = (iso: string) => {
+  const d = new Date(iso);
+  const m = d.getMinutes();
+  return `${d.getHours()}h${m ? String(m).padStart(2, '0') : ''}`;
+};
 
 interface CalendarViewProps {
   intent?: string | null;
@@ -49,6 +58,9 @@ const CalendarView: React.FC<CalendarViewProps> = ({ intent, onIntentHandled, on
   const [isLoading, setIsLoading] = useState(false);
   const [filterType, setFilterType] = useState<'all' | 'sessions' | 'billings'>('all');
   const [selectedDay, setSelectedDay] = useState(() => getLocalDateString(new Date()));
+  const [expandedDays, setExpandedDays] = useState<string[]>([]);
+  const toggleDay = (key: string) =>
+    setExpandedDays(list => (list.includes(key) ? list.filter(k => k !== key) : [...list, key]));
   const [now, setNow] = useState(() => new Date());
   const { toast, showToast } = useToast();
 
@@ -374,19 +386,27 @@ const CalendarView: React.FC<CalendarViewProps> = ({ intent, onIntentHandled, on
         type="button"
         className={`pill ${st}`}
         onClick={() => setSelectedSession(s)}
+        title={`${timeOf(s.start_time)} · ${s.patient_name} · ${STATUS_LABEL[st]} · ${paid ? 'pago' : 'pendente'}`}
         aria-label={`${timeOf(s.start_time)}, ${s.patient_name}, ${STATUS_LABEL[st]}, ${paid ? 'pago' : 'pendente'}`}
       >
-        <span className="pill-t">{timeOf(s.start_time)}</span>
-        <span className="pill-n">{firstName(s.patient_name)}</span>
+        <span className="pill-t">{compactTime(s.start_time)}</span>
+        <span className="pill-n">{shortName(s.patient_name)}</span>
         <span className={`pill-c ${paid ? 'paid' : ''}`} aria-hidden="true">$</span>
       </button>
     );
   };
 
   const billPill = (b: Row) => (
-    <button key={`b-${b.id}`} type="button" className="pill billing" onClick={() => setSelectedBilling(b)} aria-label={`Acerto de ${b.patient_name}, ${b.status === 'paid' ? 'pago' : 'pendente'}`}>
+    <button
+      key={`b-${b.id}`}
+      type="button"
+      className="pill billing"
+      onClick={() => setSelectedBilling(b)}
+      title={`Acerto · ${b.patient_name} · ${brl(b.amount)} · ${b.status === 'paid' ? 'pago' : 'pendente'}`}
+      aria-label={`Acerto de ${b.patient_name}, ${b.status === 'paid' ? 'pago' : 'pendente'}`}
+    >
       <span className="pill-t">Acerto</span>
-      <span className="pill-n">{firstName(b.patient_name)}</span>
+      <span className="pill-n">{shortName(b.patient_name)}</span>
       <span className={`pill-c ${b.status === 'paid' ? 'paid' : ''}`} aria-hidden="true">$</span>
     </button>
   );
@@ -471,6 +491,10 @@ const CalendarView: React.FC<CalendarViewProps> = ({ intent, onIntentHandled, on
                   const holiday = isHoliday(key);
                   const isOut = d.getMonth() !== currentDate.getMonth();
                   const dots = [...items.billings.map(() => 'billing'), ...items.sessions.map(s => statusKey(s.status))].slice(0, 5);
+                  // Mostra até DAY_LIMIT itens; o resto aparece no próprio dia ao clicar em "+N mais".
+                  // ("+1 mais" ocuparia o mesmo espaço que o item, então nesse caso mostra tudo.)
+                  const overflow = all.length > DAY_LIMIT + 1;
+                  const open = !overflow || expandedDays.includes(key);
                   return (
                     <div key={key} className={`day ${isOut ? 'out' : ''} ${key === todayKey ? 'today' : ''} ${key === selectedDay ? 'sel' : ''} ${holiday ? 'is-hol' : ''}`}>
                       <div className="day-top">
@@ -487,8 +511,12 @@ const CalendarView: React.FC<CalendarViewProps> = ({ intent, onIntentHandled, on
                         <button type="button" className="day-add" aria-label={`Agendar em ${d.toLocaleDateString('pt-BR')}`} onClick={() => openNewSession(key)}><Plus size={16} /></button>
                       </div>
                       <div className="day-items">
-                        {all.slice(0, 3)}
-                        {all.length > 3 && <button type="button" className="more" onClick={() => setSelectedDay(key)}>+{all.length - 3} mais</button>}
+                        {open ? all : all.slice(0, DAY_LIMIT)}
+                        {overflow && (
+                          <button type="button" className="more" aria-expanded={open} onClick={() => toggleDay(key)}>
+                            {open ? 'mostrar menos' : `+${all.length - DAY_LIMIT} mais`}
+                          </button>
+                        )}
                       </div>
                       <span className="day-dots" aria-hidden="true">{dots.map((c, i) => <i key={i} className={c} />)}</span>
                     </div>
@@ -550,7 +578,8 @@ const CalendarView: React.FC<CalendarViewProps> = ({ intent, onIntentHandled, on
           )}
         </div>
 
-        <aside className="card rise d4" aria-labelledby="dp-h">
+        {/* No celular o mês mostra só pontinhos: a lista do dia tocado fica abaixo do calendário. */}
+        <section className="card day-panel rise d4" aria-labelledby="dp-h">
           <div className="dp-h">
             <div>
               <p className="t-eyebrow">{selectedDay === todayKey ? 'Hoje' : 'Dia selecionado'}</p>
@@ -602,7 +631,7 @@ const CalendarView: React.FC<CalendarViewProps> = ({ intent, onIntentHandled, on
               })}
             </div>
           )}
-        </aside>
+        </section>
       </div>
 
       {showAddModal && (

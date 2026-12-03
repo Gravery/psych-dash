@@ -59,7 +59,7 @@ const TopBar: React.FC<TopBarProps> = ({ onHome, onSelectPatient, onNewSession }
 
   return (
     <header className="top">
-      <button type="button" className="mbrand" onClick={onHome} aria-label="psychdash, início">
+      <button type="button" className="mbrand" onClick={onHome} aria-label="Psychdash, início">
         <Logo size={36} />
         <Wordmark />
       </button>

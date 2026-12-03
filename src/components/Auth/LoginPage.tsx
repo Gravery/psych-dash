@@ -98,7 +98,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
 
   return (
     <main className="login">
-      <section className="login-art" aria-label="Sobre o psychdash">
+      <section className="login-art" aria-label="Sobre o Psychdash">
         <svg className="login-deco" viewBox="0 0 40 40" aria-hidden="true">
           <path d="M20 25C12 25 8 19 8 12c7 0 12 5 12 13z" />
           <path d="M20 25c8 0 12-6 12-13-7 0-12 5-12 13z" />
@@ -117,7 +117,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
             <li className="rise d6"><ShieldCheck size={20} strokeWidth={1.8} />Senha protegida por hash, nunca em texto puro</li>
           </ul>
         </div>
-        <p className="login-foot">psychdash · feito para psicólogas e psicólogos</p>
+        <p className="login-foot">Psychdash · feito para psicólogas e psicólogos</p>
       </section>
 
       <section className="login-form-wrap">

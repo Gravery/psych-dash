@@ -154,7 +154,7 @@ const SettingsPage: React.FC = () => {
   const toggleStartWithWindows = async () => {
     const next = !startWithWindows;
     setStartWithWindows(next);
-    await persist([['start_with_windows', String(next)]], next ? 'O psychdash vai abrir com o Windows' : 'Inicialização automática desligada');
+    await persist([['start_with_windows', String(next)]], next ? 'O Psychdash vai abrir com o Windows' : 'Inicialização automática desligada');
     if (window.electronAPI) {
       window.electronAPI.updateAppSettings({ startWithWindows: next });
     }
@@ -209,7 +209,7 @@ const SettingsPage: React.FC = () => {
 
   const speakTestFallback = () => {
     if ('speechSynthesis' in window) {
-      const utterance = new SpeechSynthesisUtterance('Teste de áudio do psychdash');
+      const utterance = new SpeechSynthesisUtterance('Teste de áudio do Psychdash');
       utterance.lang = 'pt-BR';
       window.speechSynthesis.speak(utterance);
     }
@@ -236,14 +236,14 @@ const SettingsPage: React.FC = () => {
     const permission = await Notification.requestPermission();
     setNotifPermission(permission);
     if (permission === 'granted') {
-      new Notification('psychdash', { body: 'Notificações ativadas com sucesso!' });
+      new Notification('Psychdash', { body: 'Notificações ativadas com sucesso!' });
     }
   };
 
   const testNotification = () => {
     testSound(notificationSound);
     if (notifPermission === 'granted') {
-      new Notification('psychdash · teste de alerta', { body: `Este é o aviso que aparece ${notificationLeadTime} minutos antes de cada sessão.` });
+      new Notification('Psychdash · teste de alerta', { body: `Este é o aviso que aparece ${notificationLeadTime} minutos antes de cada sessão.` });
     } else {
       showToast('Teste tocado. Permita as notificações para ver o aviso.');
     }
