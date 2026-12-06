@@ -4,6 +4,7 @@ import { querySQL, execSQL } from '../../db/db';
 import { useHolidays } from '../../hooks/useHolidays';
 import Logo from '../ui/Logo';
 import Avatar from '../ui/Avatar';
+import ConfirmationsCard from './ConfirmationsCard';
 import { useToast } from '../ui/Toast';
 import { brl, firstName, greeting, longDate, localDateKey, plural, STATUS_LABEL, statusKey, timeOf, HOLIDAY_LABEL } from '../../utils/format';
 import './home.css';
@@ -333,6 +334,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onSelectPatient, onSe
                         <div className="grow">
                           <button type="button" className="tl-name" onClick={() => onSelectSession(s.id)}>{s.patient_name}</button>
                           <p className="t-xs t-muted ellipsis">
+                            {st === 'scheduled' && s.confirmed ? <><b className="cf-ok">confirmou</b> · </> : null}
                             {brl(s.payment_value)}{s.notes ? ` · ${s.notes}` : ''}
                           </p>
                         </div>
@@ -359,6 +361,8 @@ const Dashboard: React.FC<DashboardProps> = ({ onNavigate, onSelectPatient, onSe
         </section>
 
         <div className="stack">
+          <ConfirmationsCard onSelectPatient={onSelectPatient} showToast={showToast} />
+
           <section className="card rise d5" aria-labelledby="ac-h">
             <div className="card-h">
               <h2 className="t-h2" id="ac-h">A receber</h2>

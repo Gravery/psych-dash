@@ -1,11 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Sun, Bell, Play, Check, CalendarDays, Plus, Trash2, ShieldCheck, Lock, Download, Upload, FileSpreadsheet, AppWindow, AlertTriangle } from 'lucide-react';
+import { Sun, Bell, Play, Check, CalendarDays, Plus, Trash2, AppWindow, Sparkles } from 'lucide-react';
 import { execSQL, querySQL } from '../../db/db';
-import { Dialog } from '../ui/Overlay';
+import BackupSection from './BackupSection';
+import WhatsAppSection from './WhatsAppSection';
 import { useToast } from '../ui/Toast';
 import { ACCENTS, applyAccent, getThemePref, normalizeAccent, setThemePref, type AccentId, type ThemePref } from '../../utils/theme';
-import { exportSessionsCSV, getLastBackup, runBackup } from '../../utils/dataExport';
-import { relativeDays } from '../../utils/format';
 import bellSound from '../../assets/sounds/bell.wav';
 import digitalSound from '../../assets/sounds/digital.wav';
 import modernSound from '../../assets/sounds/modern.wav';
@@ -52,7 +51,12 @@ const sounds = [
 const saveConfig = (key: string, value: string) =>
   execSQL("INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)", [key, value]);
 
-const SettingsPage: React.FC = () => {
+interface Props {
+  onNavigate?: (tab: string) => void;
+  appVersion?: string;
+}
+
+const SettingsPage: React.FC<Props> = ({ onNavigate, appVersion }) => {
   const [theme, setTheme] = useState<ThemePref>(getThemePref());
   const [accent, setAccent] = useState<AccentId>('musgo');
   const [startWithWindows, setStartWithWindows] = useState(false);
@@ -68,8 +72,6 @@ const SettingsPage: React.FC = () => {
   const [freshHoliday, setFreshHoliday] = useState<string | null>(null);
   const [notifPermission, setNotifPermission] = useState(typeof Notification !== 'undefined' ? Notification.permission : 'denied');
   const [playing, setPlaying] = useState<string | null>(null);
-  const [lastBackup, setLastBackup] = useState<string | null>(null);
-  const [showImport, setShowImport] = useState(false);
   const savedCity = useRef('');
   const { toast, showToast } = useToast();
 
@@ -104,7 +106,6 @@ const SettingsPage: React.FC = () => {
         console.error('Erro ao carregar configurações:', err);
       }
       await loadCustomHolidays();
-      setLastBackup(await getLastBackup());
     };
     loadSettings();
     const sync = () => setTheme(getThemePref());
@@ -249,29 +250,6 @@ const SettingsPage: React.FC = () => {
     }
   };
 
-  const doBackup = async () => {
-    const ok = await runBackup();
-    setLastBackup(await getLastBackup());
-    if (ok) showToast('Cópia de segurança criada');
-  };
-
-  const doImport = async () => {
-    setShowImport(false);
-    if (window.electronAPI) {
-      const res = await window.electronAPI.db.import();
-      if (res.success) {
-        showToast('Banco importado! Reiniciando o aplicativo…');
-        setTimeout(() => window.location.reload(), 2000);
-      } else if (res.error) {
-        showToast(`Erro na importação: ${res.error}`, { type: 'error' });
-      }
-    } else {
-      showToast('A importação funciona no aplicativo desktop.', { type: 'error' });
-    }
-  };
-
-  const backupAge = relativeDays(lastBackup);
-
   return (
     <div>
       <header className="ph">
@@ -362,6 +340,8 @@ const SettingsPage: React.FC = () => {
             </div>
           </section>
 
+          <WhatsAppSection showToast={showToast} />
+
           <section className="card rise d4" aria-labelledby="sy-h">
             <div className="sec-h">
               <span className="sec-ico"><AppWindow size={20} /></span>
@@ -377,6 +357,14 @@ const SettingsPage: React.FC = () => {
                 <button type="button" aria-pressed={executionMode === 'desktop'} onClick={() => chooseMode('desktop')}>Aplicativo</button>
                 <button type="button" aria-pressed={executionMode === 'browser'} onClick={() => chooseMode('browser')}>Navegador</button>
               </div>
+            </div>
+            <div className="set-row">
+              <div><p className="strong">Versão {appVersion || ''}</p><p className="desc">O que mudou nas últimas atualizações.</p></div>
+              {onNavigate && (
+                <button type="button" className="btn-ghost btn-sm" onClick={() => onNavigate('news')}>
+                  <Sparkles size={16} /> Ver novidades
+                </button>
+              )}
             </div>
           </section>
         </div>
@@ -437,48 +425,10 @@ const SettingsPage: React.FC = () => {
             </form>
           </section>
 
-          <section className="card rise d4" aria-labelledby="bk-h">
-            <div className="sec-h">
-              <span className="sec-ico"><ShieldCheck size={20} /></span>
-              <div><h2 className="t-h2" id="bk-h">Dados e backup</h2><p className="desc">Tudo fica no seu computador. O backup é o seu seguro.</p></div>
-            </div>
-            <div className="vault-big">
-              <span className="ico"><Lock size={28} /></span>
-              <div>
-                <b>{backupAge ? `Último backup ${backupAge}` : 'Nenhum backup registrado'}</b>
-                <p>{lastBackup ? new Date(lastBackup).toLocaleString('pt-BR', { dateStyle: 'long', timeStyle: 'short' }) + ' · recomendamos um por semana' : 'Salve uma cópia completa dos seus pacientes e atendimentos.'}</p>
-              </div>
-            </div>
-            <div className="btn-row">
-              <button type="button" className="btn-primary" onClick={doBackup}><Download size={18} /> Exportar backup</button>
-              <button type="button" className="btn-ghost" onClick={() => setShowImport(true)}><Upload size={18} /> Importar dados</button>
-            </div>
-            <div className="btn-row" style={{ marginTop: 8 }}>
-              <button
-                type="button"
-                className="btn-quiet"
-                onClick={async () => { if (!(await exportSessionsCSV())) showToast('Nenhum dado para exportar.', { type: 'error' }); }}
-              >
-                <FileSpreadsheet size={18} /> Sessões em CSV
-              </button>
-            </div>
-          </section>
+          <BackupSection showToast={showToast} />
         </div>
       </div>
 
-      {showImport && (
-        <Dialog alert labelledBy="im-h" onClose={() => setShowImport(false)}>
-          <h2 className="t-h1" id="im-h">Importar dados?</h2>
-          <p className="tip pop">
-            <AlertTriangle size={16} />
-            <span>A importação substitui <b>todos</b> os dados atuais. Antes disso, um backup automático do banco em uso é criado na pasta do aplicativo.</span>
-          </p>
-          <div className="row gap-8" style={{ justifyContent: 'flex-end' }}>
-            <button type="button" className="btn-quiet" onClick={() => setShowImport(false)}>Cancelar</button>
-            <button type="button" className="btn-danger" onClick={doImport}>Escolher arquivo e substituir</button>
-          </div>
-        </Dialog>
-      )}
       {toast}
     </div>
   );

@@ -36,10 +36,23 @@ export const runBackup = async (): Promise<boolean> => {
   return ok;
 };
 
+/**
+ * Data do backup mais recente: exportado à mão ou cópia automática diária.
+ * No app, conta também as cópias que existem na pasta (depois de restaurar um banco
+ * antigo, a data guardada nele fica para trás, mas as cópias continuam lá).
+ */
 export const getLastBackup = async (): Promise<string | null> => {
   try {
-    const rows = await querySQL("SELECT value FROM config WHERE key = 'last_backup_at'");
-    return rows?.[0]?.value || null;
+    const rows = await querySQL(
+      "SELECT MAX(value) AS value FROM config WHERE key IN ('last_backup_at', 'last_auto_backup_at') AND value != ''"
+    );
+    const dates = [rows?.[0]?.value as string | undefined];
+    const api = window.electronAPI?.backup;
+    if (api) {
+      const status = await api.status().catch(() => null);
+      dates.push(status?.copies.find((c) => c.kind === 'auto')?.at);
+    }
+    return dates.filter(Boolean).sort().pop() || null;
   } catch {
     return null;
   }

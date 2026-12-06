@@ -1,12 +1,13 @@
 const Database = require('better-sqlite3');
 const path = require('path');
-const { app, ipcMain, dialog } = require('electron');
+const { app, ipcMain, dialog, shell, BrowserWindow } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const QRCode = require('qrcode');
 const crypto = require('crypto');
 const { migrate, getSchemaVersion, validateDatabaseFile } = require('./schema.cjs');
 const sync = require('./sync.cjs');
+const backup = require('./backup.cjs');
 const { startLocalServer, createUploadLink, sanitizeFileName, PORT: SERVER_PORT } = require('./localServer.cjs');
 
 let db;
@@ -30,7 +31,7 @@ function initDatabase() {
   syncRecurringSessions();
   syncBillingReminders();
   startLocalServer({ getDb: () => db, app, distDir: path.join(__dirname, '../dist') });
-  runAutomaticBackup();
+  scheduleAutomaticBackups();
 }
 
 ipcMain.handle('db-query', async (event, { sql, bind = [] }) => {
@@ -55,45 +56,52 @@ ipcMain.handle('db-export', async (event) => {
   return { success: false };
 });
 
+/** Substitui o banco em uso por outro arquivo, depois de conferi-lo e copiar o atual. */
+async function importDatabaseFrom(sourcePath) {
+  const userDataPath = app.getPath('userData');
+  const dbPath = path.join(userDataPath, 'psychology_dashboard.sqlite3');
+  // O banco em uso vai para a lista de cópias (Ajustes), de onde pode ser restaurado.
+  const safetyDir = defaultBackupDir();
+  fs.mkdirSync(safetyDir, { recursive: true });
+  const backupPath = path.join(safetyDir, backup.fileNameFor(new Date(), backup.SAFETY_PREFIX));
+
+  // Confere o arquivo ANTES de tocar no banco atual.
+  const check = validateDatabaseFile(Database, sourcePath);
+  if (!check.ok) return { success: false, error: check.error };
+
+  // Uma cópia automática em andamento termina antes de o banco ser fechado.
+  if (backupRunning) await backupRunning.catch(() => {});
+
+  try {
+    // Cópia consistente do banco atual (inclui o que ainda está no WAL).
+    if (db) {
+      await db.backup(backupPath);
+      db.close();
+    }
+
+    // Restos do WAL do banco antigo não podem ser aplicados sobre o importado.
+    for (const ext of ['-wal', '-shm']) {
+      if (fs.existsSync(dbPath + ext)) fs.unlinkSync(dbPath + ext);
+    }
+    fs.copyFileSync(sourcePath, dbPath);
+
+    initDatabase();
+
+    return { success: true, backupPath };
+  } catch (err) {
+    console.error('Erro ao importar banco:', err);
+    try { initDatabase(); } catch (e) { }
+    return { success: false, error: err.message };
+  }
+}
+
 ipcMain.handle('db-import', async (event) => {
   const { filePaths } = await dialog.showOpenDialog({
     title: 'Importar Banco de Dados',
     filters: [{ name: 'SQLite Database', extensions: ['sqlite3', 'db'] }],
     properties: ['openFile']
   });
-
-  if (filePaths && filePaths.length > 0) {
-    const sourcePath = filePaths[0];
-    const userDataPath = app.getPath('userData');
-    const dbPath = path.join(userDataPath, 'psychology_dashboard.sqlite3');
-    const backupPath = path.join(userDataPath, `backup_${Date.now()}.sqlite3`);
-
-    // Confere o arquivo ANTES de tocar no banco atual.
-    const check = validateDatabaseFile(Database, sourcePath);
-    if (!check.ok) return { success: false, error: check.error };
-
-    try {
-      // Cópia consistente do banco atual (inclui o que ainda está no WAL).
-      if (db) {
-        await db.backup(backupPath);
-        db.close();
-      }
-
-      // Restos do WAL do banco antigo não podem ser aplicados sobre o importado.
-      for (const ext of ['-wal', '-shm']) {
-        if (fs.existsSync(dbPath + ext)) fs.unlinkSync(dbPath + ext);
-      }
-      fs.copyFileSync(sourcePath, dbPath);
-
-      initDatabase();
-
-      return { success: true, backupPath };
-    } catch (err) {
-      console.error('Erro ao importar banco:', err);
-      try { initDatabase(); } catch (e) { }
-      return { success: false, error: err.message };
-    }
-  }
+  if (filePaths && filePaths.length > 0) return importDatabaseFrom(filePaths[0]);
   return { success: false };
 });
 
@@ -263,53 +271,163 @@ ipcMain.handle('sync-recurring-sessions', async (event) => {
   return { success: true };
 });
 
-function runAutomaticBackup() {
-  try {
-    const userDataPath = app.getPath('userData');
-    const dbPath = path.join(userDataPath, 'psychology_dashboard.sqlite3');
-    if (!fs.existsSync(dbPath)) return;
+// ---------------------------------------------------------------------------
+// Cópia automática diária (regras em electron/backup.cjs)
+// ---------------------------------------------------------------------------
 
-    const backupDir = path.join(userDataPath, 'backups');
-    if (!fs.existsSync(backupDir)) {
-      fs.mkdirSync(backupDir, { recursive: true });
-    }
+const BACKUP_KEYS = ['auto_backup_enabled', 'auto_backup_dir', 'last_auto_backup_at', 'last_auto_backup_error'];
 
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const backupPath = path.join(backupDir, `psychology_dashboard_backup_${timestamp}.sqlite3`);
+const defaultBackupDir = () => path.join(app.getPath('userData'), 'backups');
 
-    console.log('[Backup] Iniciando backup automático seguro...');
-    db.backup(backupPath)
-      .then(() => {
-        console.log(`[Backup] Backup concluído com sucesso em: ${backupPath}`);
-        
-        // Limpa arquivos antigos para reter apenas as últimas 5 cópias
-        const files = fs.readdirSync(backupDir)
-          .filter(file => file.startsWith('psychology_dashboard_backup_') && file.endsWith('.sqlite3'))
-          .map(file => ({
-            name: file,
-            path: path.join(backupDir, file),
-            time: fs.statSync(path.join(backupDir, file)).mtime.getTime()
-          }))
-          .sort((a, b) => b.time - a.time);
+const saveConfig = (key, value) =>
+  db.prepare('INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)').run(key, value);
 
-        if (files.length > 5) {
-          const toDelete = files.slice(5);
-          for (const f of toDelete) {
-            fs.unlinkSync(f.path);
-            console.log(`[Backup] Cópia antiga descartada: ${f.name}`);
-          }
-        }
-      })
-      .catch(err => {
-        console.error('[Backup] Falha ao executar db.backup():', err);
-      });
-  } catch (err) {
-    console.error('[Backup] Erro crítico no fluxo de backup:', err);
+function backupSettings() {
+  const rows = db.prepare(`SELECT key, value FROM config WHERE key IN (${BACKUP_KEYS.map(() => '?').join(', ')})`).all(BACKUP_KEYS);
+  const c = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+  const defaultDir = defaultBackupDir();
+  const customDir = c.auto_backup_dir || '';
+  return {
+    enabled: c.auto_backup_enabled !== 'false',
+    customDir,
+    defaultDir,
+    dir: customDir || defaultDir,
+    lastAt: c.last_auto_backup_at || null,
+    lastError: c.last_auto_backup_error || null,
+  };
+}
+
+function backupStatus() {
+  const s = backupSettings();
+  const dirs = [...new Set([s.dir, s.defaultDir])];
+  const copies = dirs
+    .flatMap((d) => backup.listBackups(d).map((b) => ({
+      name: b.name,
+      at: b.date.toISOString(),
+      size: b.size,
+      kind: b.kind,
+      location: d === s.defaultDir ? 'app' : 'custom',
+    })))
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .slice(0, 6);
+  return {
+    enabled: s.enabled,
+    dir: s.dir,
+    usingDefault: !s.customDir,
+    lastAt: s.lastAt,
+    lastError: s.lastError,
+    policy: backup.DEFAULT_POLICY,
+    copies,
+  };
+}
+
+function notifyBackupStatus() {
+  for (const w of BrowserWindow.getAllWindows()) {
+    if (!w.isDestroyed()) w.webContents.send('backup-status');
   }
 }
+
+let backupRunning = null;
+
+/** Faz a cópia do dia (ou já, com force). Nunca roda duas ao mesmo tempo. */
+function runDailyBackup({ force = false } = {}) {
+  if (backupRunning) return backupRunning;
+  backupRunning = (async () => {
+    const s = backupSettings();
+    if (!force && (!s.enabled || !backup.isDue(s.lastAt))) return { success: true, skipped: true };
+
+    // Pasta escolhida fora do ar (pen drive removido, nuvem desconectada): guarda na pasta do app.
+    let target = s.dir;
+    let warning = '';
+    if (s.customDir) {
+      const w = backup.checkWritable(s.customDir);
+      if (!w.ok) {
+        target = s.defaultDir;
+        warning = `A pasta escolhida não estava disponível (${w.error}). A cópia foi salva na pasta do aplicativo.`;
+      }
+    }
+
+    try {
+      const created = await backup.createBackup(db, target, { Database });
+      const removed = backup.pruneBackups(target);
+      backup.cleanPartials(target);
+      saveConfig('last_auto_backup_at', created.date.toISOString());
+      saveConfig('last_auto_backup_error', warning);
+      console.log(`[Backup] Cópia salva em ${created.path}${removed.length ? ` (${removed.length} antiga(s) descartada(s))` : ''}`);
+      return { success: true };
+    } catch (err) {
+      console.error('[Backup] Falha na cópia automática:', err);
+      try { saveConfig('last_auto_backup_error', `A última cópia falhou: ${err.message}`); } catch { /* banco fechado */ }
+      return { success: false, error: err.message };
+    } finally {
+      notifyBackupStatus();
+    }
+  })().finally(() => { backupRunning = null; });
+  return backupRunning;
+}
+
+let backupTimer = null;
+
+/** Confere logo após abrir e depois a cada 30 min (o app costuma ficar aberto na bandeja por dias). */
+function scheduleAutomaticBackups() {
+  if (backupTimer) return;
+  const tick = () => { if (db && db.open) runDailyBackup().catch(() => {}); };
+  setTimeout(tick, 15_000);
+  backupTimer = setInterval(tick, 30 * 60_000);
+}
+
+const withStatus = (result) => ({ ...result, status: backupStatus() });
+
+ipcMain.handle('backup-status', () => backupStatus());
+
+ipcMain.handle('backup-run', async () => withStatus(await runDailyBackup({ force: true })));
+
+ipcMain.handle('backup-set-enabled', async (event, { enabled }) => {
+  saveConfig('auto_backup_enabled', enabled ? 'true' : 'false');
+  if (enabled) await runDailyBackup();
+  return withStatus({ success: true });
+});
+
+ipcMain.handle('backup-choose-dir', async () => {
+  const { filePaths, canceled } = await dialog.showOpenDialog({
+    title: 'Pasta para as cópias automáticas',
+    buttonLabel: 'Usar esta pasta',
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  if (canceled || !filePaths?.length) return withStatus({ success: false, canceled: true });
+  const dir = filePaths[0];
+  const check = backup.checkWritable(dir);
+  if (!check.ok) return withStatus({ success: false, error: check.error });
+  saveConfig('auto_backup_dir', path.resolve(dir) === path.resolve(defaultBackupDir()) ? '' : dir);
+  // Primeira cópia já na pasta nova, para confirmar que funciona.
+  return withStatus(await runDailyBackup({ force: true }));
+});
+
+ipcMain.handle('backup-reset-dir', () => {
+  saveConfig('auto_backup_dir', '');
+  return withStatus({ success: true });
+});
+
+ipcMain.handle('backup-open-dir', async () => {
+  const { dir } = backupSettings();
+  fs.mkdirSync(dir, { recursive: true });
+  const error = await shell.openPath(dir);
+  return { success: !error, error: error || undefined };
+});
+
+ipcMain.handle('backup-restore', async (event, { location, name }) => {
+  const s = backupSettings();
+  const dir = location === 'custom' && s.customDir ? s.customDir : s.defaultDir;
+  const fileName = path.basename(String(name || ''));
+  const filePath = path.join(dir, fileName);
+  if (!backup.isOwnBackup(fileName) || !fs.existsSync(filePath)) {
+    return { success: false, error: 'Cópia não encontrada.' };
+  }
+  return importDatabaseFrom(filePath);
+});
 
 function getDb() {
   return db;
 }
 
-module.exports = { initDatabase, getDb, runAutomaticBackup };
+module.exports = { initDatabase, getDb };

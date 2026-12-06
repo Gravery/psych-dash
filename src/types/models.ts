@@ -34,6 +34,7 @@ export interface Session {
   payment_method?: string | null;
   notes?: string | null;
   confirmed?: boolean | number;
+  confirmation_sent_at?: string | null;
   recurring_id?: string | null;
   recurrence_period?: 'weekly' | 'biweekly' | 'monthly' | null;
   type?: string | null;

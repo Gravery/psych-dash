@@ -43,3 +43,18 @@
 .btn-row { display: flex; flex-wrap: wrap; gap: 10px; }
 @media (max-width: 1120px) { .settings { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 560px) { .add-row { grid-template-columns: minmax(0, 1fr); } .set-row { flex-wrap: wrap; } }
+
+/* cópias automáticas */
+.bk-list { padding-top: 14px; border-top: 1px solid var(--line); }
+.bk-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.bk-list .row + .bk-row, .bk-list .row + p { margin-top: 6px; }
+.bk-list .row + .bk-row { border-top: 0; }
+.spin { animation: spin .9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* confirmação pelo WhatsApp */
+.wa-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.wa-field { min-height: 30px; padding: 0 10px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); font-size: 12.5px; font-weight: 650; font-variant-numeric: tabular-nums; transition: background-color .2s, color .2s; }
+.wa-field:hover { background: var(--brand-soft); color: var(--brand-text); }
+.wa-preview { margin: 14px 0 4px; padding: 14px; border-radius: 16px; background: var(--ground); }
+.wa-bubble { position: relative; max-width: 92%; margin-left: auto; padding: 10px 12px; border-radius: 14px 14px 4px 14px; background: var(--brand-soft); color: var(--ink); font-size: 14px; line-height: 1.45; white-space: pre-wrap; }
