@@ -7,7 +7,7 @@
 // - A versão fica em PRAGMA user_version. Um banco de versão MAIS NOVA que o app
 //   (por exemplo, ao voltar para um instalador antigo) não é alterado.
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 /*
  * Histórico:
@@ -18,6 +18,7 @@ const SCHEMA_VERSION = 6;
  * 4 - sessions.recurrence_period
  * 5 - custom_holidays
  * 6 - billing_reminders.source ('auto' gerado pelo app | 'manual' criado pela pessoa)
+ * 7 - sessions.confirmation_sent_at (quando a mensagem de confirmação foi enviada)
  */
 
 const CREATE_TABLES = `
@@ -45,6 +46,7 @@ const CREATE_TABLES = `
       payment_method TEXT,
       notes TEXT,
       confirmed BOOLEAN DEFAULT 0,
+      confirmation_sent_at DATETIME,
       recurring_id TEXT,
       deleted_at DATETIME,
       FOREIGN KEY(patient_id) REFERENCES patients(id)
@@ -117,6 +119,7 @@ const ADDED_COLUMNS = {
     ['deleted_at', 'DATETIME'],
     ['type', "TEXT DEFAULT 'session'"],
     ['recurrence_period', 'TEXT'],
+    ['confirmation_sent_at', 'DATETIME'],
   ],
   documents: [['category', "TEXT DEFAULT 'general'"]],
   medical_records: [['deleted_at', 'DATETIME']],

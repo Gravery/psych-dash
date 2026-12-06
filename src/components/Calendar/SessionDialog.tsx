@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { Trash2, Save, Repeat, AlertTriangle, ArrowRight, Flag, Lightbulb } from 'lucide-react';
+import { Trash2, Save, Repeat, AlertTriangle, ArrowRight, Flag, Lightbulb, MessageCircle } from 'lucide-react';
 import { execSQL, querySQL } from '../../db/db';
 import { useHolidays } from '../../hooks/useHolidays';
 import Avatar from '../ui/Avatar';
 import { Dialog, CloseButton } from '../ui/Overlay';
-import { HOLIDAY_LABEL, METHOD_LABEL, PAYMENT_LABEL, RECURRENCE_LABEL, parseMoney, moneyInput } from '../../utils/format';
+import { HOLIDAY_LABEL, METHOD_LABEL, PAYMENT_LABEL, RECURRENCE_LABEL, parseMoney, moneyInput, firstName } from '../../utils/format';
+import { normalizePhone } from '../../utils/whatsapp';
+import { sendConfirmation, sentLabel } from '../../utils/confirmations';
 
 interface Session {
   id: string;
@@ -17,6 +19,7 @@ interface Session {
   payment_method?: string;
   notes?: string;
   confirmed: boolean;
+  confirmation_sent_at?: string | null;
   recurring_id?: string;
   recurrence_period?: string;
 }
@@ -47,13 +50,17 @@ const SessionDialog: React.FC<SessionDialogProps> = ({ session, onClose, onUpdat
     }
   }, []);
   const [patientBilling, setPatientBilling] = useState<{ payer_name: string; billing_cycle: string } | null>(null);
+  const [phone, setPhone] = useState<string | null>(null);
+  const [sentAt, setSentAt] = useState<string | null>(session.confirmation_sent_at || null);
+  const [waNote, setWaNote] = useState<string | null>(null);
 
   useEffect(() => {
     const fetchBilling = async () => {
       try {
-        const result = await querySQL<{ payer_name: string; billing_cycle: string }>('SELECT payer_name, billing_cycle FROM patients WHERE id = ?', [session.patient_id]);
+        const result = await querySQL<{ payer_name: string; billing_cycle: string; phone: string | null }>('SELECT payer_name, billing_cycle, phone FROM patients WHERE id = ?', [session.patient_id]);
         if (result && result[0]) {
           setPatientBilling(result[0]);
+          setPhone(normalizePhone(result[0].phone));
         }
       } catch (err) {
         console.warn('Dados de cobrança indisponíveis:', err);
@@ -173,6 +180,19 @@ const SessionDialog: React.FC<SessionDialogProps> = ({ session, onClose, onUpdat
     }
   };
 
+  const sendWhatsApp = async () => {
+    try {
+      const res = await sendConfirmation(session);
+      if (res === 'opened') {
+        setSentAt(new Date().toISOString());
+        setWaNote(`Mensagem aberta no WhatsApp. Quando ${firstName(session.patient_name)} responder, marque "Confirmou" e salve.`);
+      }
+    } catch (err) {
+      console.error('Erro ao abrir o WhatsApp:', err);
+      setWaNote('Não foi possível abrir o WhatsApp.');
+    }
+  };
+
   const start = new Date(editedSession.start_time);
   const when = start.toLocaleString('pt-BR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const localValue = editedSession.start_time
@@ -225,6 +245,29 @@ const SessionDialog: React.FC<SessionDialogProps> = ({ session, onClose, onUpdat
       {currentHoliday && (
         <p className="tip"><Flag size={16} /><span><b>Feriado {HOLIDAY_LABEL[currentHoliday.type]}:</b> {currentHoliday.name}. Esta sessão está marcada para um dia de feriado.</span></p>
       )}
+
+      {(editedSession.status || 'scheduled') === 'scheduled' && (
+        <div className="cf-box">
+          <div className="grow" style={{ minWidth: 0 }}>
+            <p className="strong">Confirmação</p>
+            <p className="desc">
+              {editedSession.confirmed
+                ? 'Paciente confirmou a presença.'
+                : !phone ? 'Sem celular no cadastro do paciente.'
+                : sentAt ? `Mensagem ${sentLabel(sentAt)}.` : 'Mensagem ainda não enviada.'}
+            </p>
+          </div>
+          {phone && !editedSession.confirmed && (
+            <button type="button" className="btn-ghost btn-sm" onClick={sendWhatsApp}>
+              <MessageCircle size={16} /> {sentAt ? 'Reenviar' : 'WhatsApp'}
+            </button>
+          )}
+          <button type="button" className="choice" aria-pressed={!!editedSession.confirmed} onClick={() => setEditedSession({ ...editedSession, confirmed: !editedSession.confirmed })}>
+            Confirmou
+          </button>
+        </div>
+      )}
+      {waNote && <p className="tip brand pop-in" role="status"><MessageCircle size={16} /><span>{waNote}</span></p>}
 
       <div className="field">
         <span className="lbl">Status da sessão</span>

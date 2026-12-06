@@ -29,6 +29,46 @@ export interface IElectronAPI {
   updateAppSettings: (settings: { startWithWindows?: boolean; executionMode?: string }) => Promise<{ success: boolean }>;
   onUpdateStatus?: (callback: (status: UpdateStatus) => void) => () => void;
   installUpdate?: () => Promise<void>;
+  appVersion?: () => Promise<string>;
+  /** Cópia automática diária (electron/backup.cjs). Ausente em versões antigas do preload. */
+  backup?: {
+    status: () => Promise<BackupStatus>;
+    runNow: () => Promise<BackupResult>;
+    setEnabled: (enabled: boolean) => Promise<BackupResult>;
+    chooseDir: () => Promise<BackupResult>;
+    resetDir: () => Promise<BackupResult>;
+    openDir: () => Promise<{ success: boolean; error?: string }>;
+    restore: (location: BackupCopy['location'], name: string) => Promise<{ success: boolean; error?: string }>;
+    onChange: (callback: () => void) => () => void;
+  };
+}
+
+export interface BackupCopy {
+  name: string;
+  at: string;
+  size: number;
+  /** "safety": banco que estava em uso antes de uma restauração/importação. */
+  kind: 'auto' | 'safety';
+  /** "app": pasta do aplicativo; "custom": pasta escolhida. */
+  location: 'app' | 'custom';
+}
+
+export interface BackupStatus {
+  enabled: boolean;
+  dir: string;
+  usingDefault: boolean;
+  lastAt: string | null;
+  lastError: string | null;
+  policy: { daily: number; weekly: number; monthly: number };
+  copies: BackupCopy[];
+}
+
+export interface BackupResult {
+  success: boolean;
+  skipped?: boolean;
+  canceled?: boolean;
+  error?: string;
+  status: BackupStatus;
 }
 
 export interface UpdateStatus {

@@ -11,12 +11,24 @@ import FinancialReport from './components/Financial/FinancialReport.tsx';
 import UpdateNotice from './components/UpdateNotice.tsx';
 import SettingsPage from './components/Settings/SettingsPage.tsx';
 import OnboardingModal from './components/Settings/OnboardingModal.tsx';
+import WhatsNewPage from './components/WhatsNew/WhatsNewPage.tsx';
 import BreathingLoader from './components/ui/BreathingLoader.tsx';
-import { initDB, querySQL } from './db/db';
+import { initDB, querySQL, execSQL } from './db/db';
 import { isAuthenticated } from './utils/auth';
 import { useNotifications } from './hooks/useNotifications';
 import { applyAccent, applyTheme, watchSystemTheme } from './utils/theme';
 import { invalidateCalendarCache } from './utils/calendarCache';
+import { CHANGELOG } from './data/changelog';
+import { pendingReleases } from './utils/whatsNew';
+
+/** Versão instalada: a do Electron (package.json do instalador) ou a embutida no build web. */
+async function currentVersion(): Promise<string> {
+  try {
+    const v = await window.electronAPI?.appVersion?.();
+    if (v) return v;
+  } catch { /* segue para a versão do build */ }
+  return typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '';
+}
 
 // Painel de diagnóstico só no desenvolvimento (no app instalado ele guardava todo log em memória).
 const ErrorLogger = import.meta.env.DEV ? lazy(() => import('./components/ErrorLogger.tsx')) : null;
@@ -25,6 +37,7 @@ const ErrorLogger = import.meta.env.DEV ? lazy(() => import('./components/ErrorL
 const NAV_OF: Record<string, string> = {
   'patient-detail': 'patients',
   'session-detail': 'calendar',
+  news: 'settings',
 };
 
 const App: React.FC = () => {
@@ -36,6 +49,8 @@ const App: React.FC = () => {
   const [intent, setIntent] = useState<string | null>(null);
   const [isDBReady, setIsDBReady] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  // Versão instalada e a última cuja aba "Novidades" já foi vista (antes desta abertura).
+  const [news, setNews] = useState<{ version: string; seenBefore: string | null }>({ version: '', seenBefore: null });
 
   // Ativar monitor de notificações
   useNotifications();
@@ -51,7 +66,18 @@ const App: React.FC = () => {
     initDB().then(async () => {
       try {
         const mode = await querySQL("SELECT value FROM config WHERE key = 'execution_mode'");
-        if (!mode || mode.length === 0) setShowOnboarding(true);
+        const firstRun = !mode || mode.length === 0;
+        if (firstRun) setShowOnboarding(true);
+        const version = await currentVersion();
+        const seen = await querySQL("SELECT value FROM config WHERE key = 'last_seen_version'");
+        const seenBefore: string | null = seen?.[0]?.value || null;
+        setNews({ version, seenBefore });
+        if (version && firstRun) {
+          // Instalação nova: nada de "novidades", tudo é novo. Só registra a versão.
+          await execSQL("INSERT OR REPLACE INTO config (key, value) VALUES ('last_seen_version', ?)", [version]);
+        } else if (pendingReleases(CHANGELOG, seenBefore, version).length > 0) {
+          setActiveTab('news');
+        }
         const config = await querySQL("SELECT value FROM config WHERE key = 'accent_color'");
         applyAccent(config?.[0]?.value);
       } catch (e) {
@@ -127,7 +153,9 @@ const App: React.FC = () => {
       case 'reports':
         return <FinancialReport />;
       case 'settings':
-        return <SettingsPage />;
+        return <SettingsPage onNavigate={go} appVersion={news.version} />;
+      case 'news':
+        return <WhatsNewPage version={news.version} seenBefore={news.seenBefore} onNavigate={go} />;
       case 'session-detail':
         return (
           <SessionDetail

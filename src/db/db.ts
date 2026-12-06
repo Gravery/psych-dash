@@ -67,6 +67,10 @@ export const initDB = async () => {
 
     if (savedDb) {
       webDB = new SQL.Database(savedDb);
+      // Colunas novas em bancos do navegador criados por versões anteriores.
+      for (const sql of ['ALTER TABLE sessions ADD COLUMN confirmation_sent_at DATETIME']) {
+        try { webDB.run(sql); } catch { /* já existe */ }
+      }
     } else {
       webDB = new SQL.Database();
       webDB.run(`
@@ -80,7 +84,7 @@ export const initDB = async () => {
         CREATE TABLE IF NOT EXISTS sessions (
             id TEXT PRIMARY KEY, patient_id TEXT, start_time DATETIME, end_time DATETIME,
             status TEXT DEFAULT 'scheduled', payment_status TEXT DEFAULT 'pending',
-            payment_value REAL, payment_method TEXT, notes TEXT, confirmed BOOLEAN DEFAULT 0,
+            payment_value REAL, payment_method TEXT, notes TEXT, confirmed BOOLEAN DEFAULT 0, confirmation_sent_at DATETIME,
             recurring_id TEXT, recurrence_period TEXT, type TEXT DEFAULT 'session', deleted_at DATETIME,
             FOREIGN KEY(patient_id) REFERENCES patients(id)
         );

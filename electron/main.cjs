@@ -14,6 +14,9 @@ const isDev = process.env.NODE_ENV === 'development';
 let mainWin;
 let tray;
 
+/** Links que o app pode abrir fora dele (o resto é bloqueado). */
+const EXTERNAL_ALLOWED = [/^https:\/\/wa\.me\//, /^https:\/\/web\.whatsapp\.com\//, /^whatsapp:\/\/send\?/];
+
 function createWindow(show = true) {
   mainWin = new BrowserWindow({
     width: 1200,
@@ -27,6 +30,12 @@ function createWindow(show = true) {
       spellcheck: false,
     },
     icon: path.join(__dirname, '../public/favicon.svg'),
+  });
+
+  // window.open do app: WhatsApp vai para o navegador/aplicativo do sistema; nada abre dentro do app.
+  mainWin.webContents.setWindowOpenHandler(({ url }) => {
+    if (EXTERNAL_ALLOWED.some((re) => re.test(url))) shell.openExternal(url);
+    return { action: 'deny' };
   });
 
   if (isDev) {
@@ -116,6 +125,8 @@ function createTray() {
     console.error('Main: Erro ao criar Tray:', err.message);
   }
 }
+
+ipcMain.handle('app-version', () => app.getVersion());
 
 ipcMain.handle('update-app-settings', async (event, { startWithWindows }) => {
   try {

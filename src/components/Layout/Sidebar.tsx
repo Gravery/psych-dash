@@ -58,7 +58,10 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, onTabChange, onOpenSession
     const onChange = () => load();
     window.addEventListener('data-changed', onChange);
     window.addEventListener('backup-updated', onChange);
+    // Cópia automática feita pelo processo principal.
+    const offBackup = window.electronAPI?.backup?.onChange(onChange);
     return () => {
+      offBackup?.();
       clearInterval(tick);
       window.removeEventListener('data-changed', onChange);
       window.removeEventListener('backup-updated', onChange);

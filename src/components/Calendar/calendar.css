@@ -116,3 +116,6 @@ body.focus-mode .editor { animation: pop .6s var(--spring); }
   .day-n { width: 34px; height: 34px; }
   .day-n::after { content: ""; position: absolute; inset: 0; }
 }
+
+/* confirmação na janela da sessão */
+.cf-box { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 14px; border-radius: 16px; background: var(--ground); }

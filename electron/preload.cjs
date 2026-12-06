@@ -45,5 +45,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('update-status', listener);
     return () => ipcRenderer.removeListener('update-status', listener);
   },
-  installUpdate: () => ipcRenderer.invoke('install-update')
+  installUpdate: () => ipcRenderer.invoke('install-update'),
+  appVersion: () => ipcRenderer.invoke('app-version'),
+  backup: {
+    status: () => ipcRenderer.invoke('backup-status'),
+    runNow: () => ipcRenderer.invoke('backup-run'),
+    setEnabled: (enabled) => ipcRenderer.invoke('backup-set-enabled', { enabled }),
+    chooseDir: () => ipcRenderer.invoke('backup-choose-dir'),
+    resetDir: () => ipcRenderer.invoke('backup-reset-dir'),
+    openDir: () => ipcRenderer.invoke('backup-open-dir'),
+    restore: (location, name) => ipcRenderer.invoke('backup-restore', { location, name }),
+    onChange: (callback) => {
+      const listener = () => callback();
+      ipcRenderer.on('backup-status', listener);
+      return () => ipcRenderer.removeListener('backup-status', listener);
+    }
+  }
 });
